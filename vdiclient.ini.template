@@ -1,0 +1,94 @@
+# =====================================================================
+# PVE-VDIClient 配置文件模板 (Debian 13 瘦客户机 Kiosk 场景)
+# 由 deploy_kiosk.sh 自动生成, 部署后请修改标注 <必改> 的字段
+# =====================================================================
+
+[General]
+# 登录窗口与 VM 列表窗口显示的标题
+title = VDI Client
+# customtkinter 主题, 可选: system / light / dark
+theme = dark
+# 程序图标 (相对 PVE-VDIClient 目录或绝对路径)
+icon = vdiicon.ico
+# 所有窗口显示的 Logo 图片
+logo = vdiclient.png
+# Kiosk 模式: 隐藏关闭按钮, 用户无法退出客户端 (瘦客户机必开)
+kiosk = True
+# 全屏显示 VM 列表窗口 (kiosk=True 时此项不生效, 由 --kiosk 参数接管)
+fullscreen = True
+# 连接虚拟机时 remote-viewer 是否以 kiosk 方式启动 (禁用后可退出全屏查看窗口)
+# 调试阶段建议临时改为 False, 便于按 Ctrl+Alt+Shift+F11 退出全屏
+viewer_kiosk = True
+# 连接前显示生成的 SPICE ini 文件 (调试 USB 参数是否正确写入时改为 True)
+inidebug = False
+# 列出哪些类型的客户机: both / lxc / qemu
+guest_type = qemu
+# VM 列表页是否显示 "Reset" 按钮 (Kiosk 场景建议关闭, 防止误触重启)
+#show_reset = True
+# 窗口尺寸 (仅当窗口大小异常时取消注释)
+#window_width = 800
+#window_height = 600
+# VM 列表分页大小
+#page_size = 10
+# 无操作自动登出超时 (分钟, 0 = 永不超时); Kiosk 建议保持注释掉
+#timeout = 15
+
+# ---------------------------------------------------------------
+# PVE 集群定义: 段名格式为 Hosts.<显示名称>, 可定义多个集群
+# ---------------------------------------------------------------
+[Hosts.PVE]
+# <必改> 集群内 PVE 节点列表, JSON 格式 'IP或域名': 端口
+# 注意所有行必须保持缩进
+hostpool = {
+               "192.168.3.87" : 8006
+           }
+# PVE 认证后端: pam = 系统用户 / pve = PVE 内置用户
+auth_backend = pam
+# 是否弹出 2FA TOTP 输入框 (Kiosk 无人值守必须 false)
+auth_totp = false
+# 是否校验 PVE 的 TLS 证书 (自签名证书环境必须 false)
+tls_verify = false
+# <必改> 用户名: 只填用户名部分, 不要写成 root@pam!
+# (代码会自动拼接为 user@auth_backend, 写 root@pam 会变成 root@pam@pve 导致认证失败)
+user = root
+# <必改> API Token 名称: 在 PVE 网页 Datacenter -> Permissions -> API Tokens 创建
+# 与 token_value 同时填写后, 单集群配置将自动登录, 实现无人工干预 Kiosk
+token_name =
+# <必改> API Token 密钥 (形如 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)
+# 提示: 创建 Token 时若勾选 privilege separation, 需单独给该 Token 授权
+token_value =
+# 密码重置命令 (Kiosk 场景不需要)
+#pwresetcmd = start chrome --app=http://pwreset.example.com
+# <必改> 自动连接的目标虚拟机 ID (插入 U 盘直连的 Windows VM)
+auto_vmid = 101
+
+# 可选: 第二个集群定义示例
+#[Hosts.PVE2]
+#hostpool = {
+#               "192.168.3.88" : 8006
+#           }
+#auth_backend = pam
+#user = root
+#token_name =
+#token_value =
+#auto_vmid = 102
+
+# ---------------------------------------------------------------
+# SPICE 代理重写 (可选)
+# PVE API 返回的 proxy 地址可能无法被瘦客户机解析, 需要改写为可达地址
+# 用法: 先临时开启 inidebug=True 连一次, 读出 proxy= 的实际值, 填到左边
+# ---------------------------------------------------------------
+#[SpiceProxyRedirect]
+#pve1.example.com:3128 = 192.168.3.87:3128
+
+# ---------------------------------------------------------------
+# 传给 remote-viewer 连接文件的附加参数 (USB 重定向核心配置)
+# 布尔值 true/false 会被自动转换为 vv 文件要求的 1/0
+# 注意: 这些是连接文件参数, 不是 remote-viewer 命令行参数
+# 完整参数列表: https://www.mankier.com/1/remote-viewer
+# ---------------------------------------------------------------
+[AdditionalParameters]
+# 启用 USB 重定向通道
+enable-usbredir = true
+# 插入 USB 设备时自动共享给虚拟机 (免手动勾选, 无人值守关键项)
+enable-usb-autoshare = true

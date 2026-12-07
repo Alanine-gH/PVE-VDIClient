@@ -30,6 +30,7 @@ class G:
 	addl_params = None
 	imagefile = None
 	kiosk = False
+	auto_exit = False
 	viewer_kiosk = True
 	fullscreen = True
 	show_reset = False
@@ -52,8 +53,10 @@ class G:
 
 def loadconfig(config_location = None, config_type='file', config_username = None, config_password = None, ssl_verify = True):
 	config = ConfigParser(delimiters='=')
+	config_list = []
 	if config_type == 'file':
 		if config_location:
+			config_list = [config_location]
 			if not os.path.isfile(config_location):
 				win_popup_button(f'Unable to read supplied configuration:\n{config_location} does not exist!', 'OK')
 				return False
@@ -81,6 +84,8 @@ def loadconfig(config_location = None, config_type='file', config_username = Non
 			return False
 		try:
 			config.read(config_location)
+			if len(config.sections()) < 1:
+				raise ValueError(f'No parsable sections in {config_location}')
 		except Exception as e:
 			win_popup_button(f'Unable to read configuration file:\n{e!r}', 'OK')
 			return False
@@ -231,7 +236,13 @@ def loadconfig(config_location = None, config_type='file', config_username = Non
 	if 'AdditionalParameters' in config:
 		G.addl_params = {}
 		for key in config['AdditionalParameters']:
-			G.addl_params[key] = config['AdditionalParameters'][key]
+			raw = str(config['AdditionalParameters'][key]).strip().lower()
+			if raw in ('true', 'yes', 'on'):
+				G.addl_params[key] = '1' # virt-viewer vv file booleans expect 0/1, not true/false
+			elif raw in ('false', 'no', 'off'):
+				G.addl_params[key] = '0'
+			else:
+				G.addl_params[key] = str(config['AdditionalParameters'][key]).strip()
 	return True
 
 def get_hidden_root():
@@ -550,6 +561,26 @@ def iniwin(inistring):
 	window.wait_window()
 	return True
 
+def spawn_viewer(inistring):
+	pcmd = [G.vvcmd]
+	if G.kiosk and G.viewer_kiosk:
+		pcmd.append('--kiosk')
+		pcmd.append('--kiosk-quit')
+		pcmd.append('on-disconnect')
+	elif G.fullscreen:
+		pcmd.append('--full-screen')
+	pcmd.append('-') #We need it to listen on stdin
+	try:
+		process = subprocess.Popen(pcmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+	except Exception as e:
+		win_popup_button(f'Unable to launch {G.vvcmd}!\n{e!r}', 'OK')
+		return False
+	try:
+		process.communicate(input=inistring.encode('utf-8'), timeout=5)
+	except subprocess.TimeoutExpired:
+		pass
+	return True
+
 def vmaction(vmnode, vmid, vmtype, action='connect'):
 	status = False
 	if vmtype == 'qemu':
@@ -663,19 +694,9 @@ def vmaction(vmnode, vmid, vmtype, action='connect'):
 	if G.inidebug:
 		closed = iniwin(inistring)
 	connpop = win_popup(f'Connecting to {vmstatus["name"]}...')
-	pcmd = [G.vvcmd]
-	if G.kiosk and G.viewer_kiosk:
-		pcmd.append('--kiosk')
-		pcmd.append('--kiosk-quit')
-		pcmd.append('on-disconnect')
-	elif G.fullscreen:
-		pcmd.append('--full-screen')
-	pcmd.append('-') #We need it to listen on stdin
-	process = subprocess.Popen(pcmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-	try:
-		output = process.communicate(input=inistring.encode('utf-8'), timeout=5)[0]
-	except subprocess.TimeoutExpired:
-		pass
+	if not spawn_viewer(inistring):
+		connpop.close()
+		return False
 	status = True
 	connpop.close()
 	return status
@@ -1084,6 +1105,7 @@ def main():
 							vmaction(row['node'], row['vmid'], row['type'], action='connect')
 							return 0
 					win_popup_button(f"No VDI instance with ID {G.hosts[G.current_hostset]['auto_vmid']} found!", 'OK')
+					return 1
 				vmstat = showvms()
 				if not vmstat:
 					G.proxmox = None

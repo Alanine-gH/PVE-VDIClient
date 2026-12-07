@@ -6,3 +6,9 @@
 /dist/*.wixpdb
 **/__pycache__
 vdiclient.spec
+/temp/
+/AI对话/
+/docs/
+venv/
+.venv/
+vdiclient.ini
