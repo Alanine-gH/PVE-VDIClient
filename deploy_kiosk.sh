@@ -1,60 +1,194 @@
 #!/bin/bash
-# deploy_kiosk.sh — PVE-VDIClient Debian 13 (Trixie) Kiosk 一键部署脚本
-# 用法: sudo bash deploy_kiosk.sh
-# 作者: Alanine-KongShuo
-# 说明: 脚本可重复执行(幂等)，已存在的配置不会被覆盖，只补缺失部分。
+# =============================================================
+# deploy_kiosk.sh — PVE-VDIClient Debian 13 (Trixie) 交互式一键部署
+# 用法(瘦客户机上仅需三步):
+#   sudo apt install -y git
+#   git clone https://github.com/Alanine-gH/PVE-VDIClient.git
+#   cd PVE-VDIClient && sudo bash deploy_kiosk.sh
+# 交互输入 6 项: PVE IP / 端口 / user / token_name / token_value / auto_vmid
+# 其余全自动: 依赖安装、venv、多 pip 源自动切换、ini 生成、udev、开机自启
+# 免交互: 全部用环境变量传入, 如
+#   PVE_IP=10.64.31.211 PVE_PORT=8006 PVE_USER=root TOKEN_NAME=vdi \
+#   TOKEN_VALUE=xxx AUTO_VMID=100 sudo bash deploy_kiosk.sh
+# 幂等: 可重复运行, 已存在的配置不会被覆盖
+# =============================================================
 set -euo pipefail
 
-APP_DIR="/opt/PVE-VDIClient"
-CONFIG_FILE="${APP_DIR}/vdiclient.ini"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UDEV_RULE="/etc/udev/rules.d/99-usb-redirect.rules"
-KIOSK_USER="${KIOSK_USER:-}"
-VENV_PY="${APP_DIR}/venv/bin/python"
+
+# ---------- 颜色 ----------
+C_G="\033[32m"; C_Y="\033[33m"; C_R="\033[31m"; C_B="\033[36m"; C_N="\033[0m"
+say()  { echo -e "${C_B}[INFO]${C_N} $*"; }
+ok()   { echo -e "${C_G}[ OK ]${C_N} $*"; }
+warn() { echo -e "${C_Y}[WARN]${C_N} $*"; }
+die()  { echo -e "${C_R}[FAIL]${C_N} $*" >&2; exit 1; }
 
 # ---------- 0. root 检查 ----------
-if [ "$(id -u)" -ne 0 ]; then
-    echo "[ERROR] 请使用 root 运行: sudo bash $0" >&2
-    exit 1
+[ "$(id -u)" -eq 0 ] || die "请提权运行: sudo bash $0"
+
+# ---------- 1. 定位/获取项目目录 ----------
+if [ -f "${SCRIPT_DIR}/vdiclient.py" ]; then
+    APP_DIR="${SCRIPT_DIR}"
+    say "检测到脚本位于仓库内, 使用当前目录: ${APP_DIR}"
+else
+    APP_DIR="/opt/PVE-VDIClient"
+    if [ -d "${APP_DIR}/.git" ]; then
+        say "更新已有仓库 ${APP_DIR} ..."
+        git -C "${APP_DIR}" pull --ff-only || warn "git pull 失败, 沿用现有代码"
+    else
+        say "克隆仓库到 ${APP_DIR} ..."
+        rm -rf "${APP_DIR}"
+        git clone https://github.com/Alanine-gH/PVE-VDIClient.git "${APP_DIR}" \
+            || git clone https://gitee.com/AlanineKong/pve-vdiclient.git "${APP_DIR}" \
+            || die "克隆失败, 请检查网络"
+    fi
 fi
 
-# ---------- 1. 系统依赖 ----------
-echo "[1/7] 安装系统依赖..."
+# ---------- 2. 交互输入(环境变量可跳过) ----------
+ask() { # ask 变量名 提示语 默认值 是否必填
+    local __var="$1" __msg="$2" __def="${3:-}" __req="${4:-y}" __in=""
+    if [ -n "${!__var:-}" ]; then           # 环境变量已给值 -> 跳过提问
+        eval "__val=\"\${${__var}}\""
+        ok "${__msg} = ${__val} (来自环境变量)"
+        return 0
+    fi
+    while :; do
+        if [ -n "$__def" ]; then
+            read -r -p "$(echo -e "${C_B}?${C_N} ${__msg} [${__def}]: ")" __in
+            __in="${__in:-$__def}"
+        else
+            read -r -p "$(echo -e "${C_B}?${C_N} ${__msg}: ")" __in
+        fi
+        if [ -z "$__in" ] && [ "$__req" = "y" ]; then warn "该项必填, 请重新输入"; continue; fi
+        printf -v "$__var" '%s' "$__in"
+        break
+    done
+}
+
+echo ""
+echo "=============================================="
+echo "  请输入 PVE 连接信息 (回车 = 使用默认值)"
+echo "=============================================="
+ask PVE_IP      "PVE 节点 IP/域名"
+ask PVE_PORT    "PVE 端口"                "8006" "y"
+ask PVE_BACKEND "认证后端 pam=系统用户 / pve=PVE内置" "pam" "y"
+ask PVE_USER    "用户名(只填用户名部分!)"  "root" "y"
+ask TOKEN_NAME  "API Token 名称(留空=弹窗手动输密码)"  ""  "n"
+ask TOKEN_VALUE "API Token 密钥"          ""  "n"
+ask AUTO_VMID   "开机自动连接的 VMID"      ""  "y"
+echo ""
+# 校验
+[[ "$PVE_PORT" =~ ^[0-9]+$ ]]      || die "端口必须是数字: $PVE_PORT"
+[[ "$AUTO_VMID" =~ ^[0-9]+$ ]]     || die "VMID 必须是数字: $AUTO_VMID"
+if [ -z "$TOKEN_NAME" ] || [ -z "$TOKEN_VALUE" ]; then
+    warn "未填 Token: 每次开机需要手动输入密码, 无法无人值守; 建议回到 PVE 创建 API Token 后重跑"
+fi
+
+# ---------- 3. 系统依赖 ----------
+say "安装系统依赖 (apt)..."
 export DEBIAN_FRONTEND=noninteractive
-apt update
-apt install -y git python3 python3-venv python3-pip virt-viewer lightdm lightdm-gtk-greeter xserver-xorg x11-xserver-utils
+apt update -qq
+apt install -y -qq git python3 python3-venv python3-pip python3-tk \
+    virt-viewer lightdm lightdm-gtk-greeter xserver-xorg x11-xserver-utils \
+    || die "apt 安装失败"
 
-# ---------- 2. 克隆/更新项目 ----------
-echo "[2/7] 准备项目目录 ${APP_DIR}..."
-if [ -d "${APP_DIR}/.git" ]; then
-    git -C "${APP_DIR}" pull --ff-only || echo "[WARN] git pull 失败，沿用现有代码"
-else
-    rm -rf "${APP_DIR}"
-    git clone https://github.com/joshpatten/PVE-VDIClient.git "${APP_DIR}"
-fi
+# ---------- 4. Python 虚拟环境 + 多 pip 源自动切换 ----------
+VENV_PY="${APP_DIR}/venv/bin/python"
+say "创建/复用虚拟环境 ${APP_DIR}/venv ..."
+[ -x "${VENV_PY}" ] || python3 -m venv "${APP_DIR}/venv"
+"${VENV_PY}" -m pip install --upgrade pip -q || true
 
-# ---------- 3. 虚拟环境 ----------
-echo "[3/7] 创建 Python 虚拟环境并安装依赖..."
-if [ ! -x "${VENV_PY}" ]; then
-    python3 -m venv "${APP_DIR}/venv"
-fi
-"${VENV_PY}" -m pip install --upgrade pip -q
-"${VENV_PY}" -m pip install -r "${APP_DIR}/requirements.txt" -q
-# 国内网络可取消下一行注释以切换清华镜像:
-# "${VENV_PY}" -m pip install -r "${APP_DIR}/requirements.txt" -q -i https://pypi.tuna.tsinghua.edu.cn/simple
+say "安装 Python 依赖 (自动切换国内 pip 源)..."
+MIRRORS=(
+    "https://pypi.tuna.tsinghua.edu.cn/simple"
+    "https://mirrors.aliyun.com/pypi/simple/"
+    "https://pypi.mirrors.ustc.edu.cn/simple/"
+    "https://mirrors.cloud.tencent.com/pypi/simple"
+    "https://repo.huaweicloud.com/repository/pypi/simple"
+    "https://mirrors.pku.edu.cn/pypi/web/simple"
+    "https://pypi.org/simple"
+)
+PIP_OK=""
+for M in "${MIRRORS[@]}"; do
+    say "  尝试源: ${M}"
+    if "${VENV_PY}" -m pip install -r "${APP_DIR}/requirements.txt" \
+         -i "${M}" --timeout 15 --retries 2 -q; then
+        PIP_OK="${M}"; break
+    fi
+    warn "  该源失败, 切换下一个"
+done
+[ -n "${PIP_OK}" ] || die "所有 pip 源均失败, 请检查网络后重跑"
+ok "依赖安装成功 (源: ${PIP_OK})"
 
-# ---------- 4. 生成配置文件 ----------
-echo "[4/7] 生成配置文件 ${CONFIG_FILE}..."
+# ---------- 5. 生成 vdiclient.ini (保持原生 ini 结构, 仅替换输入值) ----------
+CONFIG_FILE="${APP_DIR}/vdiclient.ini"
 if [ -f "${CONFIG_FILE}" ]; then
-    echo "      已存在，跳过（不覆盖）。请手动确认 hostpool / token 等字段。"
+    warn "${CONFIG_FILE} 已存在, 跳过生成(不覆盖)。如需重新生成请先删除该文件"
 else
-    cp "${APP_DIR}/vdiclient.ini.example" "${CONFIG_FILE}"
-    echo "      已从模板生成占位配置，部署完成后请编辑:"
-    echo "      nano ${CONFIG_FILE}"
-fi
-chmod 600 "${CONFIG_FILE}"   # 含 token_value，限制为 root 可读
+    say "生成配置文件 ${CONFIG_FILE} ..."
+    cat > "${CONFIG_FILE}" <<EOF
+[General]
+# 窗口标题
+title = VDI Client
+# 主题: system / light / dark
+theme = dark
+# 程序图标
+icon = vdiicon.ico
+# 窗口 Logo
+logo = vdiclient.png
+# Kiosk 模式: 隐藏关闭按钮, 瘦客户机建议 True
+kiosk = True
+# 全屏
+fullscreen = True
+# remote-viewer 是否 Kiosk 启动; 调试时改 False 可退出全屏
+viewer_kiosk = True
+# 连接前显示 SPICE ini (排查 USB 参数时改 True)
+inidebug = False
+# 显示的客户机类型: both / lxc / qemu
+guest_type = both
+# VM 列表分页大小
+page_size = 10
+# 无操作登出超时(分钟), 注释=不超时
+#timeout = 15
 
-# ---------- 5. USB 重定向 udev 规则 ----------
-echo "[5/7] 配置 USB 设备访问权限 (udev)..."
+[Hosts.PVE]
+# PVE 节点列表, JSON 格式 'IP': 端口, 注意保持缩进
+hostpool = {
+               "${PVE_IP}" : ${PVE_PORT}
+           }
+# 认证后端: pam=系统用户 / pve=PVE内置用户
+auth_backend = ${PVE_BACKEND}
+# 2FA TOTP (无人值守必须 false)
+auth_totp = false
+# 自签名证书环境必须 false
+tls_verify = false
+# 用户名(只填用户名部分, 代码自动拼接 user@auth_backend)
+user = ${PVE_USER}
+# API Token (同时填写后单集群自动登录, 实现无人值守)
+token_name = ${TOKEN_NAME}
+# API Token 密钥
+token_value = ${TOKEN_VALUE}
+# 开机自动连接的虚拟机 ID
+auto_vmid = ${AUTO_VMID}
+
+# SPICE 代理改写(仅当连接卡住时启用): 左边填 PVE 实际返回的 proxy 值
+# 排查方法: inidebug = True 连一次, 读出 proxy= 后面的字符串
+#[SpiceProxyRedirect]
+#pve1.example.com:3128 = ${PVE_IP}:3128
+
+# USB 重定向参数(传入 remote-viewer 连接文件, true 自动转为 1)
+[AdditionalParameters]
+enable-usbredir = true
+enable-usb-autoshare = true
+EOF
+    ok "配置文件已生成"
+fi
+chmod 600 "${CONFIG_FILE}"
+ok "配置文件权限已收紧 (600)"
+
+# ---------- 6. USB udev 规则 ----------
+say "配置 USB 设备访问权限..."
 cat > "${UDEV_RULE}" <<'EOF'
 # PVE-VDIClient USB 重定向: 允许普通用户访问 usb 设备节点
 SUBSYSTEM=="usb", MODE="0666"
@@ -62,49 +196,38 @@ SUBSYSTEM=="usb_device", MODE="0666"
 EOF
 udevadm control --reload-rules
 udevadm trigger || true
-echo "      已写入 ${UDEV_RULE}"
-echo "      [安全提示] MODE=0666 允许本机所有用户读写所有 USB 设备。"
-echo "      更严格的替代方案见文档: docs/部署说明.md (plugdev 组方案)。"
+ok "udev 规则已写入 ${UDEV_RULE}"
+warn "MODE=0666 允许本机所有用户读写所有 USB 设备(瘦客户机场景可接受)"
 
-# ---------- 6. 确定 Kiosk 用户 ----------
-echo "[6/7] 配置开机自启..."
-if [ -z "${KIOSK_USER}" ]; then
-    read -r -p "输入运行 Kiosk 的普通用户名 (回车使用当前非 root 用户): " KIOSK_USER
-fi
-if [ -z "${KIOSK_USER}" ] || [ "${KIOSK_USER}" = "root" ]; then
-    KIOSK_USER="$(logname 2>/dev/null || echo '')"
-fi
-if [ -z "${KIOSK_USER}" ]; then
-    echo "[ERROR] 无法确定 Kiosk 用户，请用 KIOSK_USER=xxx sudo bash $0 重跑" >&2
-    exit 1
+# ---------- 7. 开机自启 (lightdm 自动登录 + 桌面自启 + .xinitrc 兜底) ----------
+say "配置开机自启..."
+if [ -n "${KIOSK_USER:-}" ]; then
+    ok "Kiosk 用户 = ${KIOSK_USER} (环境变量)"
+else
+    ask KIOSK_USER "运行 Kiosk 的普通用户名(回车=当前用户)" "${SUDO_USER:-$(logname 2>/dev/null || echo '')}" "y"
 fi
 KIOSK_HOME="$(getent passwd "${KIOSK_USER}" | cut -d: -f6)"
-if [ -z "${KIOSK_HOME}" ] || [ ! -d "${KIOSK_HOME}" ]; then
-    echo "[ERROR] 用户 ${KIOSK_USER} 不存在" >&2
-    exit 1
-fi
-echo "      Kiosk 用户: ${KIOSK_USER}"
+[ -n "${KIOSK_HOME}" ] && [ -d "${KIOSK_HOME}" ] || die "用户 ${KIOSK_USER} 不存在"
 
-# 6a. lightdm 自动登录 (开机直达桌面，无需输密码)
-LIGHTDM_CONF="/etc/lightdm/lightdm.conf.d/50-autologin.conf"
+# 7a. lightdm 自动登录
 mkdir -p /etc/lightdm/lightdm.conf.d
-cat > "${LIGHTDM_CONF}" <<EOF
+cat > /etc/lightdm/lightdm.conf.d/50-autologin.conf <<EOF
 [Seat:*]
 autologin-user=${KIOSK_USER}
 autologin-user-timeout=0
 autologin-session=lightdm-xsession
 EOF
-
-# 6b. .xinitrc 兜底 (使用 startx 手动启动时生效)
-XINITRC="${KIOSK_HOME}/.xinitrc"
-cat > "${XINITRC}" <<EOF
+# 7b. autologin 组
+groupadd -f autologin 2>/dev/null || true
+usermod -aG autologin "${KIOSK_USER}"
+# 7c. .xinitrc (startx 兜底)
+cat > "${KIOSK_HOME}/.xinitrc" <<EOF
 #!/bin/sh
 exec ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}
 EOF
-chown "${KIOSK_USER}:${KIOSK_USER}" "${XINITRC}"
-chmod +x "${XINITRC}"
-
-# 6c. 桌面自启动文件 (lightdm 登录进 X 会话后自动拉起客户端)
+chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
+chmod +x "${KIOSK_HOME}/.xinitrc"
+# 7d. 桌面自启动
 AUTOSTART_DIR="${KIOSK_HOME}/.config/autostart"
 mkdir -p "${AUTOSTART_DIR}"
 cat > "${AUTOSTART_DIR}/vdiclient-kiosk.desktop" <<EOF
@@ -116,26 +239,20 @@ Terminal=false
 X-GNOME-Autostart-enabled=true
 EOF
 chown -R "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.config"
+ok "开机自启配置完成 (用户: ${KIOSK_USER})"
 
-# 6d. 自动登录组 (Debian 要求 autologin-user 必须在 autologin 组内)
-groupadd -f autologin 2>/dev/null || true
-usermod -aG autologin "${KIOSK_USER}"
-
-# ---------- 7. 完成提示 ----------
+# ---------- 8. 完成提示 ----------
 echo ""
 echo "============================================================"
-echo " 部署完成! 剩余手动步骤:"
+echo -e " ${C_G}部署完成!${C_N} 剩余步骤:"
 echo "------------------------------------------------------------"
-echo " 1. 编辑配置文件 (必须):"
-echo "      nano ${CONFIG_FILE}"
-echo "    必改字段: [Hosts.PVE] hostpool(填你的 PVE IP:端口) /"
-echo "    auth_backend=pam / user=root / token_name / token_value /"
-echo "    auto_vmid(目标 VMID)"
-echo "    注意: user 只填用户名部分(root), 不要写 root@pam!"
+echo " 1. 手动验证 (可选但强烈建议):"
+echo "    sudo -u ${KIOSK_USER} ${VENV_PY} ${APP_DIR}/vdiclient.py \\"
+echo "        --config_location ${CONFIG_FILE}"
 echo " 2. 重启生效:"
-echo "      systemctl restart lightdm  或  reboot"
-echo " 3. 手动测试 (可不重启先验证):"
-echo "      sudo -u ${KIOSK_USER} ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}"
-echo " 4. USB 测试: 插入 U 盘后, Windows 虚拟机内应出现该设备;"
-echo "    可用 'ls -l /dev/bus/usb/' 确认节点权限为 rw-rw-rw-"
+echo "    sudo systemctl restart lightdm   或   sudo reboot"
+echo " 3. U 盘测试: 插入后 Windows 虚拟机内应直接出现设备;"
+echo "    ls -l /dev/bus/usb/*/* 应显示 rw-rw-rw-"
+echo " 4. 连接卡住时: 把 vdiclient.ini 的 inidebug 改 True,"
+echo "    读出 proxy= 的值填入 [SpiceProxyRedirect]"
 echo "============================================================"
