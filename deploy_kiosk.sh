@@ -45,7 +45,7 @@ else
     fi
 fi
 
-# ---------- 2. 交互输入(环境变量可跳过) ----------
+# ---------- 2. 输入(已有配置自动读取, 免重输) ----------
 ask() { # ask 变量名 提示语 默认值 是否必填
     local __var="$1" __msg="$2" __def="${3:-}" __req="${4:-y}" __in=""
     if [ -n "${!__var:-}" ]; then           # 环境变量已给值 -> 跳过提问
@@ -66,18 +66,45 @@ ask() { # ask 变量名 提示语 默认值 是否必填
     done
 }
 
-echo ""
-echo "=============================================="
-echo "  请输入 PVE 连接信息 (回车 = 使用默认值)"
-echo "=============================================="
-ask PVE_IP      "PVE 节点 IP/域名"
-ask PVE_PORT    "PVE 端口"                "8006" "y"
-ask PVE_BACKEND "认证后端 pam=系统用户 / pve=PVE内置" "pam" "y"
-ask PVE_USER    "用户名(只填用户名部分!)"  "root" "y"
-ask TOKEN_NAME  "API Token 名称(留空=弹窗手动输密码)"  ""  "n"
-ask TOKEN_VALUE "API Token 密钥"          ""  "n"
-ask AUTO_VMID   "开机自动连接的 VMID"      ""  "y"
-echo ""
+CONFIG_FILE="${APP_DIR}/vdiclient.ini"
+CONFIG_EXISTS=""
+if [ -f "${CONFIG_FILE}" ] && [ -z "${PVE_IP:-}" ]; then
+    say "检测到已有配置 ${CONFIG_FILE}, 自动读取连接参数..."
+    mapfile -t _INI < <(python3 - "${CONFIG_FILE}" <<'PYEOF'
+import sys, json, configparser
+cp = configparser.ConfigParser(delimiters='=')
+cp.read(sys.argv[1])
+h = cp["Hosts.PVE"]
+ip, port = next(iter(json.loads(h["hostpool"]).items()))
+vals = [ip, str(port), h.get("auth_backend", "pam"), h.get("user", ""),
+        h.get("token_name", "") or "", h.get("token_value", "") or "",
+        str(h.get("auto_vmid", ""))]
+print("\n".join(vals))
+PYEOF
+)
+    if [ ${#_INI[@]} -ge 7 ] && [ -n "${_INI[0]}" ]; then
+        PVE_IP="${_INI[0]}"; PVE_PORT="${_INI[1]}"; PVE_BACKEND="${_INI[2]}"; PVE_USER="${_INI[3]}"
+        TOKEN_NAME="${_INI[4]}"; TOKEN_VALUE="${_INI[5]}"; AUTO_VMID="${_INI[6]}"
+        ok "读取成功: ${PVE_IP}:${PVE_PORT} backend=${PVE_BACKEND} user=${PVE_USER} token=$([[ -n ${TOKEN_NAME} ]] && echo 已配置 || echo 未配置) vmid=${AUTO_VMID}"
+        CONFIG_EXISTS=1
+    else
+        warn "配置读取失败, 转为交互输入"
+    fi
+fi
+if [ ! "${CONFIG_EXISTS}" ]; then
+    echo ""
+    echo "=============================================="
+    echo "  请输入 PVE 连接信息 (回车 = 使用默认值)"
+    echo "=============================================="
+    ask PVE_IP      "PVE 节点 IP/域名"
+    ask PVE_PORT    "PVE 端口"                "8006" "y"
+    ask PVE_BACKEND "认证后端 pam=系统用户 / pve=PVE内置" "pam" "y"
+    ask PVE_USER    "用户名(只填用户名部分!)"  "root" "y"
+    ask TOKEN_NAME  "API Token 名称(留空=弹窗手动输密码)"  ""  "n"
+    ask TOKEN_VALUE "API Token 密钥"          ""  "n"
+    ask AUTO_VMID   "开机自动连接的 VMID"      ""  "y"
+    echo ""
+fi
 # 校验
 [[ "$PVE_PORT" =~ ^[0-9]+$ ]]      || die "端口必须是数字: $PVE_PORT"
 [[ "$AUTO_VMID" =~ ^[0-9]+$ ]]     || die "VMID 必须是数字: $AUTO_VMID"
@@ -205,7 +232,14 @@ def req(path, post=False):
     r = urllib.request.Request(f"https://{ip}:{port}{path}", headers={"Authorization": auth})
     if post:
         r.method = "POST"
-    return json.load(urllib.request.urlopen(r, context=ctx, timeout=10))["data"]
+    try:
+        return json.load(urllib.request.urlopen(r, context=ctx, timeout=10))["data"]
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            sys.exit(f"PVE API 401 认证失败: 检查 user/{backend}/{tname}/token_value 是否与 PVE 中创建的一致")
+        if e.code == 403:
+            sys.exit(f"PVE API 403 权限不足: Token 勾了特权分离或 root@pam 未授权(PVEAuditor)")
+        sys.exit(f"PVE API 错误 {e.code}: {e.reason}")
 node = req("/api2/json/nodes")[0]["node"]
 d = req(f"/api2/json/nodes/{node}/qemu/{vmid}/spiceproxy", post=True)
 proxy = d.get("proxy", "").replace("http://", "")
