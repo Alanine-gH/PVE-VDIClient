@@ -83,7 +83,7 @@ def loadconfig(config_location = None, config_type='file', config_username = Non
 			win_popup_button(f'Unable to read supplied configuration from any location!', 'OK')
 			return False
 		try:
-			config.read(config_location)
+			config.read(config_location, encoding='utf-8-sig') # utf-8-sig strips Windows BOM from ini saved in Notepad
 			if len(config.sections()) < 1:
 				raise ValueError(f'No parsable sections in {config_location}')
 		except Exception as e:
