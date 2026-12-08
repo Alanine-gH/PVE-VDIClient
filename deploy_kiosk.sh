@@ -18,10 +18,11 @@ UDEV_RULE="/etc/udev/rules.d/99-usb-redirect.rules"
 
 # ---------- 输出助手 / bilingual output helpers ----------
 C_G="\033[32m"; C_Y="\033[33m"; C_R="\033[31m"; C_B="\033[36m"; C_N="\033[0m"
-say()  { echo -e "${C_B}[INFO]${C_N} $1"; [ -n "${2:-}" ] && echo -e "       $2"; }
-ok()   { echo -e "${C_G}[ OK ]${C_N} $1"; [ -n "${2:-}" ] && echo -e "       $2"; }
-warn() { echo -e "${C_Y}[WARN]${C_N} $1"; [ -n "${2:-}" ] && echo -e "       $2"; }
-die()  { echo -e "${C_R}[FAIL]${C_N} $1" >&2; [ -n "${2:-}" ] && echo -e "       $2" >&2; exit 1; }
+# 注意: 必须用 if 而非 [ ] && , 否则单参数调用返回1, 在 set -e 下会杀死脚本
+say()  { echo -e "${C_B}[INFO]${C_N} $1"; if [ -n "${2:-}" ]; then echo -e "       $2"; fi; }
+ok()   { echo -e "${C_G}[ OK ]${C_N} $1"; if [ -n "${2:-}" ]; then echo -e "       $2"; fi; }
+warn() { echo -e "${C_Y}[WARN]${C_N} $1"; if [ -n "${2:-}" ]; then echo -e "       $2"; fi; }
+die()  { echo -e "${C_R}[FAIL]${C_N} $1" >&2; if [ -n "${2:-}" ]; then echo -e "       $2" >&2; fi; exit 1; }
 
 # ---------- 0. root 检查 / root check ----------
 [ "$(id -u)" -eq 0 ] || die "请提权运行: sudo bash $0" \
