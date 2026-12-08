@@ -151,6 +151,21 @@ ok "依赖安装成功 (源: ${PIP_OK})"
 
 # ---------- 5. 生成 vdiclient.ini (保持原生 ini 结构, 仅替换输入值) ----------
 CONFIG_FILE="${APP_DIR}/vdiclient.ini"
+# 校验现有 ini 是否可解析(防止空文件/损坏文件导致客户端无法启动)
+INI_VALID=0
+if [ -f "${CONFIG_FILE}" ]; then
+    python3 - "${CONFIG_FILE}" <<'PYEOF' && INI_VALID=1
+import sys, configparser
+cp = configparser.ConfigParser(delimiters='=')
+cp.read(sys.argv[1])
+sys.exit(0 if cp.sections() else 1)
+PYEOF
+    if [ "${INI_VALID}" != "1" ]; then
+        warn "现有 ${CONFIG_FILE} 无可解析内容(空/损坏), 已备份为 .broken 并重新生成"
+        cp -p "${CONFIG_FILE}" "${CONFIG_FILE}.broken.$(date +%s)"
+        rm -f "${CONFIG_FILE}"
+    fi
+fi
 if [ -f "${CONFIG_FILE}" ]; then
     warn "${CONFIG_FILE} 已存在, 跳过生成(不覆盖)。如需重新生成请先删除该文件"
 else
@@ -275,7 +290,12 @@ if in_sec and not replaced:
     out.append(rule); replaced = True
 if not replaced:
     out += ['', '[SpiceProxyRedirect]', rule]
-open(path, 'w').write('\n'.join(out) + '\n')
+import os, shutil
+shutil.copy2(path, path + '.bak')
+tmp = path + '.tmp'
+with open(tmp, 'w') as f:
+    f.write('\n'.join(out) + '\n')
+os.replace(tmp, path)
 print('  自动写入: [SpiceProxyRedirect]', rule)
 PYEOF
             ok "SPICE Proxy 已自动改写: ${SPICE_PROXY} -> ${PVE_IP}:3128"
