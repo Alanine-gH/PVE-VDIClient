@@ -188,6 +188,53 @@ fi
 chmod 600 "${CONFIG_FILE}"
 ok "配置文件权限已收紧 (600)"
 
+# ---------- 5.5 自动探测 SPICE Proxy 并写入重写规则 ----------
+# PVE 返回的 vv 文件里 proxy= 是节点主机名, 瘦客户机解析不了会导致
+# remote-viewer 报"无法连接到图形服务器"; 这里直接调 API 拿到真实值自动改写
+if [ -n "${TOKEN_NAME}" ] && [ -n "${TOKEN_VALUE}" ]; then
+    say "自动探测 SPICE Proxy (调 PVE API)..."
+    PVE_AUTH="Authorization: PVEAPIToken=${PVE_USER}@${PVE_BACKEND}!${TOKEN_NAME}=${TOKEN_VALUE}"
+    NODE=$(curl -sk -m 10 -H "${PVE_AUTH}" "https://${PVE_IP}:${PVE_PORT}/api2/json/nodes" \
+        | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"][0]["node"])' 2>/dev/null) \
+        || warn "无法获取 PVE 节点列表(Token 无权限或网络不通), 跳过自动改写"
+    if [ -n "${NODE:-}" ]; then
+        SPICE_PROXY=$(curl -sk -m 10 -H "${PVE_AUTH}" -X POST \
+            "https://${PVE_IP}:${PVE_PORT}/api2/json/nodes/${NODE}/qemu/${AUTO_VMID}/spiceproxy" \
+            | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["proxy"])' 2>/dev/null) \
+            || warn "无法获取 spiceproxy(检查 VM ${AUTO_VMID} 显示器是否为 SPICE), 跳过自动改写"
+        SPICE_PROXY="${SPICE_PROXY#http://}"
+        if [ -n "${SPICE_PROXY:-}" ]; then
+            python3 - "${CONFIG_FILE}" "${SPICE_PROXY}" "${PVE_IP}" <<'PYEOF'
+import sys
+path, proxy, ip = sys.argv[1], sys.argv[2], sys.argv[3]
+rule = f"{proxy} = {ip}:3128"
+lines = open(path).read().splitlines()
+out, in_sec, replaced = [], False, False
+for l in lines:
+    s = l.strip()
+    if s.startswith('['):
+        if in_sec and not replaced:
+            out.append(rule); replaced = True
+        in_sec = s == '[SpiceProxyRedirect]'
+        out.append(l)
+        continue
+    if in_sec and s and not s.startswith('#'):
+        continue
+    out.append(l)
+if in_sec and not replaced:
+    out.append(rule); replaced = True
+if not replaced:
+    out += ['', '[SpiceProxyRedirect]', rule]
+open(path, 'w').write('\n'.join(out) + '\n')
+print('  自动写入: [SpiceProxyRedirect]', rule)
+PYEOF
+            ok "SPICE Proxy 已自动改写: ${SPICE_PROXY} -> ${PVE_IP}:3128"
+        fi
+    fi
+else
+    warn "未配置 Token, 跳过 Proxy 自动探测; 连接报'无法连接到图形服务器'时再重跑本脚本"
+fi
+
 # ---------- 6. USB udev 规则 ----------
 say "配置 USB 设备访问权限..."
 cat > "${UDEV_RULE}" <<'EOF'
@@ -205,10 +252,19 @@ say "配置开机自启..."
 if [ -n "${KIOSK_USER:-}" ]; then
     ok "Kiosk 用户 = ${KIOSK_USER} (环境变量)"
 else
-    ask KIOSK_USER "运行 Kiosk 的普通用户名(回车=当前用户)" "${SUDO_USER:-$(logname 2>/dev/null || echo '')}" "y"
+    ask KIOSK_USER "运行 Kiosk 的普通用户名(回车=自动创建 kiosk 用户)" "" "n"
+fi
+# root 无法自动登录, 自动改用/创建专用 kiosk 用户
+if [ -z "${KIOSK_USER}" ] || [ "${KIOSK_USER}" = "root" ]; then
+    KIOSK_USER="kiosk"
+    warn "root 不能作为自动登录用户, 已自动改用 kiosk"
+fi
+if ! id "${KIOSK_USER}" &>/dev/null; then
+    say "创建用户 ${KIOSK_USER} (自动登录无需密码)..."
+    useradd -m -s /bin/bash "${KIOSK_USER}"
 fi
 KIOSK_HOME="$(getent passwd "${KIOSK_USER}" | cut -d: -f6)"
-[ -n "${KIOSK_HOME}" ] && [ -d "${KIOSK_HOME}" ] || die "用户 ${KIOSK_USER} 不存在"
+[ -n "${KIOSK_HOME}" ] && [ -d "${KIOSK_HOME}" ] || die "用户 ${KIOSK_USER} 创建失败"
 
 # 7a. lightdm 自动登录 (固定 openbox 会话: 裸机也有可登录的 X session, 不依赖任何 DE)
 mkdir -p /etc/lightdm/lightdm.conf.d
@@ -254,8 +310,6 @@ echo " 2. 重启生效:"
 echo "    sudo systemctl restart lightdm   或   sudo reboot"
 echo " 3. U 盘测试: 插入后 Windows 虚拟机内应直接出现设备;"
 echo "    ls -l /dev/bus/usb/*/* 应显示 rw-rw-rw-"
-echo " 4. 连接卡住/失败时:"
-echo "    a) 先查 PVE: 虚拟机 -> 硬件 -> 显示器 必须选 SPICE(Default 不支持远程查看)"
-echo "    b) 看客户端日志: tail -50 ~/${KIOSK_USER}/vdiclient.log 2>/dev/null || tail -50 /home/${KIOSK_USER}/vdiclient.log"
-echo "    c) 临时把 inidebug 改 True, 读出 proxy= 的值填入 [SpiceProxyRedirect]"
+echo " 4. 如仍有问题, 重跑本脚本即可(SProxy 会自动重新探测);"
+echo "    客户端日志: tail -50 /home/${KIOSK_USER}/vdiclient.log"
 echo "============================================================"
