@@ -408,6 +408,83 @@ EOF
 ok "断开链路就绪: 私钥=${KSSH_KEY} 一键脚本=${KSSH_DIR}/disconnect.bat" \
    "Disconnect chain ready (disconnect.bat included)"
 
+# ---------- 8.5 自动推送 disconnect 文件到 Windows VM / auto push via PVE guest agent ----------
+# 通过 PVE API + qemu-guest-agent 直写 VM 用户目录, 免 U 盘/HTTP
+# agent 未装/未运行时提示并跳过, 不影响部署
+say "自动推送断开文件到 Windows VM (PVE guest agent)..." \
+    "Auto-pushing disconnect files into the Windows VM via PVE guest agent..."
+python3 - "${PVE_IP}" "${PVE_PORT}" "${PVE_USER}" "${PVE_BACKEND}" \
+    "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" \
+    "${KSSH_KEY}" "${KSSH_DIR}/disconnect.bat" <<'PYEOF'
+import sys, json, ssl, time, urllib.request, urllib.parse, urllib.error, base64
+ip, port, user, backend, tname, tval, vmid, key_path, bat_path = sys.argv[1:10]
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+auth = f"PVEAPIToken={user}@{backend}!{tname}={tval}"
+
+def api(path, data=None):
+    r = urllib.request.Request(f"https://{ip}:{port}{path}",
+        headers={"Authorization": auth, "Content-Type": "application/x-www-form-urlencoded"},
+        data=urllib.parse.urlencode(data).encode() if data else None)
+    return json.load(urllib.request.urlopen(r, context=ctx, timeout=15))["data"]
+
+def fail(msg):
+    print(f"[WARN] {msg}")
+    print("       推送跳过, 请手动拷贝 disconnect_key + disconnect.bat | push skipped, copy manually")
+    sys.exit(0)
+
+# 1) 节点 + agent 可用性
+try:
+    node = api("/api2/json/nodes")[0]["node"]
+    api(f"/nodes/{node}/qemu/{vmid}/agent/get-osinfo")
+except urllib.error.HTTPError as e:
+    fail(f"qemu-guest-agent 不可用(HTTP {e.code}): VM 内需安装并启用 guest agent | guest agent unavailable")
+except Exception as e:
+    fail(f"PVE API 不可达: {e!r} | PVE API unreachable")
+print(f"[INFO] agent 就绪/agent ready, node={node}")
+
+# 2) agent exec 列出 C:\Users, 选一个真实存在的普通用户目录
+try:
+    r = api(f"/nodes/{node}/qemu/{vmid}/agent/exec",
+            {"command": json.dumps(["cmd", "/c", "dir", "/b", "C:\\Users"]),
+             "arg": json.dumps([])})
+    pid = r["pid"]
+    users = []
+    for _ in range(10):
+        s = api(f"/nodes/{node}/qemu/{vmid}/agent/exec-status", {"pid": pid})
+        if s.get("exited"):
+            users = [u for u in (s.get("out-data") or "").split()
+                     if u.lower() not in ("public", "default", "all users")]
+            break
+        time.sleep(1)
+except Exception as e:
+    fail(f"agent exec 失败: {e!r} | agent exec failed")
+if not users:
+    fail("C:\\Users 下未找到普通用户目录 | no normal user profile found under C:\\Users")
+wdir = f"C:\\Users\\{users[0]}"
+print(f"[INFO] 目标目录/target: {wdir}")
+
+# 3) 逐文件 file-open(writer) -> 分块写 base64 -> file-close
+def push(lpath, rpath):
+    b64 = base64.b64encode(open(lpath, "rb").read()).decode()
+    h = api(f"/nodes/{node}/qemu/{vmid}/agent/file-open",
+            {"file": rpath, "writer": 1})["cookie"]
+    CH = 30000
+    for i in range(0, len(b64), CH):
+        api(f"/nodes/{node}/qemu/{vmid}/agent/file-write",
+            {"cookie": h, "content": b64[i:i+CH]})
+    api(f"/nodes/{node}/qemu/{vmid}/agent/file-close", {"cookie": h})
+
+try:
+    push(key_path, wdir + "\\disconnect_key")
+    push(bat_path, wdir + "\\disconnect.bat")
+except urllib.error.HTTPError as e:
+    fail(f"文件写入失败(HTTP {e.code}) | file write failed")
+except Exception as e:
+    fail(f"文件写入失败: {e!r} | file write failed")
+print(f"[ OK ] 已推送到 VM / pushed into VM: {wdir}\\disconnect_key + disconnect.bat")
+print("       Windows 里双击 disconnect.bat 即关机 / double-click disconnect.bat to poweroff")
+PYEOF
+
 # ---------- 9. 完成提示 / final hints ----------
 echo ""
 echo "============================================================"
