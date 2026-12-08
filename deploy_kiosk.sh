@@ -91,7 +91,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt update -qq
 apt install -y -qq git python3 python3-venv python3-pip python3-tk \
     virt-viewer lightdm lightdm-gtk-greeter xserver-xorg x11-xserver-utils \
-    openbox \
+    openbox curl \
     || die "apt 安装失败"
 
 # ---------- 4. Python 虚拟环境 + 多 pip 源自动切换 ----------
@@ -193,17 +193,33 @@ ok "配置文件权限已收紧 (600)"
 # remote-viewer 报"无法连接到图形服务器"; 这里直接调 API 拿到真实值自动改写
 if [ -n "${TOKEN_NAME}" ] && [ -n "${TOKEN_VALUE}" ]; then
     say "自动探测 SPICE Proxy (调 PVE API)..."
-    PVE_AUTH="Authorization: PVEAPIToken=${PVE_USER}@${PVE_BACKEND}!${TOKEN_NAME}=${TOKEN_VALUE}"
-    NODE=$(curl -sk -m 10 -H "${PVE_AUTH}" "https://${PVE_IP}:${PVE_PORT}/api2/json/nodes" \
-        | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"][0]["node"])' 2>/dev/null) \
-        || warn "无法获取 PVE 节点列表(Token 无权限或网络不通), 跳过自动改写"
-    if [ -n "${NODE:-}" ]; then
-        SPICE_PROXY=$(curl -sk -m 10 -H "${PVE_AUTH}" -X POST \
-            "https://${PVE_IP}:${PVE_PORT}/api2/json/nodes/${NODE}/qemu/${AUTO_VMID}/spiceproxy" \
-            | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["proxy"])' 2>/dev/null) \
-            || warn "无法获取 spiceproxy(检查 VM ${AUTO_VMID} 显示器是否为 SPICE), 跳过自动改写"
-        SPICE_PROXY="${SPICE_PROXY#http://}"
-        if [ -n "${SPICE_PROXY:-}" ]; then
+    PROBE_INFO=$(python3 - "${PVE_IP}" "${PVE_PORT}" "${PVE_USER}" "${PVE_BACKEND}" \
+        "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" <<'PYEOF'
+import sys, json, ssl, urllib.request
+ip, port, user, backend, tname, tval, vmid = sys.argv[1:8]
+ctx = ssl.create_default_context()
+ctx.check_hostname = False
+ctx.verify_mode = ssl.CERT_NONE
+auth = f"PVEAPIToken={user}@{backend}!{tname}={tval}"
+def req(path, post=False):
+    r = urllib.request.Request(f"https://{ip}:{port}{path}", headers={"Authorization": auth})
+    if post:
+        r.method = "POST"
+    return json.load(urllib.request.urlopen(r, context=ctx, timeout=10))["data"]
+node = req("/api2/json/nodes")[0]["node"]
+d = req(f"/api2/json/nodes/{node}/qemu/{vmid}/spiceproxy", post=True)
+proxy = d.get("proxy", "").replace("http://", "")
+print(f"{node}|{proxy}|{d.get('host','')}|{d.get('port','')}|{d.get('tls-port','')}")
+PYEOF
+    ) || PROBE_INFO=""
+    if [ -z "${PROBE_INFO}" ]; then
+        warn "PVE API 探测失败(Token 无权限/值错误或网络不通), 跳过自动改写"
+    else
+        IFS='|' read -r NODE SPICE_PROXY VV_HOST VV_PORT VV_TLSPORT <<< "${PROBE_INFO}"
+        say "节点=${NODE} host=${VV_HOST} port=${VV_PORT} tls-port=${VV_TLSPORT} proxy=${SPICE_PROXY}"
+        if [ -z "${SPICE_PROXY}" ]; then
+            warn "PVE 未返回 proxy 字段, 跳过改写"
+        else
             python3 - "${CONFIG_FILE}" "${SPICE_PROXY}" "${PVE_IP}" <<'PYEOF'
 import sys
 path, proxy, ip = sys.argv[1], sys.argv[2], sys.argv[3]
