@@ -91,6 +91,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt update -qq
 apt install -y -qq git python3 python3-venv python3-pip python3-tk \
     virt-viewer lightdm lightdm-gtk-greeter xserver-xorg x11-xserver-utils \
+    openbox \
     || die "apt 安装失败"
 
 # ---------- 4. Python 虚拟环境 + 多 pip 源自动切换 ----------
@@ -209,37 +210,37 @@ fi
 KIOSK_HOME="$(getent passwd "${KIOSK_USER}" | cut -d: -f6)"
 [ -n "${KIOSK_HOME}" ] && [ -d "${KIOSK_HOME}" ] || die "用户 ${KIOSK_USER} 不存在"
 
-# 7a. lightdm 自动登录
+# 7a. lightdm 自动登录 (固定 openbox 会话: 裸机也有可登录的 X session, 不依赖任何 DE)
 mkdir -p /etc/lightdm/lightdm.conf.d
 cat > /etc/lightdm/lightdm.conf.d/50-autologin.conf <<EOF
 [Seat:*]
 autologin-user=${KIOSK_USER}
 autologin-user-timeout=0
-autologin-session=lightdm-xsession
+user-session=openbox
+autologin-session=openbox
 EOF
 # 7b. autologin 组
 groupadd -f autologin 2>/dev/null || true
 usermod -aG autologin "${KIOSK_USER}"
-# 7c. .xinitrc (startx 兜底)
+# 7c. Xsession.d 自启动钩子: 任何 X 会话(openbox/DE)都会执行, 不依赖桌面环境的 autostart
+#     替代旧的 ~/.config/autostart 方案(裸 lightdm 无 DE 时该机制不生效)
+rm -f "${KIOSK_HOME}/.config/autostart/vdiclient-kiosk.desktop" 2>/dev/null || true
+cat > /etc/X11/Xsession.d/95vdiclient-autostart <<EOF
+# PVE-VDIClient kiosk autostart (deploy_kiosk.sh 生成)
+if [ -x "${VENV_PY}" ] && ! pgrep -f 'vdiclient\.py' >/dev/null 2>&1; then
+    (${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE} \\
+        >> ${KIOSK_HOME}/vdiclient.log 2>&1) &
+fi
+EOF
+chmod 644 /etc/X11/Xsession.d/95vdiclient-autostart
+# 7d. .xinitrc (startx 兜底, 与 lightdm 路径无关)
 cat > "${KIOSK_HOME}/.xinitrc" <<EOF
 #!/bin/sh
 exec ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}
 EOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
 chmod +x "${KIOSK_HOME}/.xinitrc"
-# 7d. 桌面自启动
-AUTOSTART_DIR="${KIOSK_HOME}/.config/autostart"
-mkdir -p "${AUTOSTART_DIR}"
-cat > "${AUTOSTART_DIR}/vdiclient-kiosk.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=PVE VDI Client Kiosk
-Exec=${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}
-Terminal=false
-X-GNOME-Autostart-enabled=true
-EOF
-chown -R "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.config"
-ok "开机自启配置完成 (用户: ${KIOSK_USER})"
+ok "开机自启配置完成 (openbox 会话 + Xsession.d 钩子, 用户: ${KIOSK_USER})"
 
 # ---------- 8. 完成提示 ----------
 echo ""
@@ -253,6 +254,8 @@ echo " 2. 重启生效:"
 echo "    sudo systemctl restart lightdm   或   sudo reboot"
 echo " 3. U 盘测试: 插入后 Windows 虚拟机内应直接出现设备;"
 echo "    ls -l /dev/bus/usb/*/* 应显示 rw-rw-rw-"
-echo " 4. 连接卡住时: 把 vdiclient.ini 的 inidebug 改 True,"
-echo "    读出 proxy= 的值填入 [SpiceProxyRedirect]"
+echo " 4. 连接卡住/失败时:"
+echo "    a) 先查 PVE: 虚拟机 -> 硬件 -> 显示器 必须选 SPICE(Default 不支持远程查看)"
+echo "    b) 看客户端日志: tail -50 ~/${KIOSK_USER}/vdiclient.log 2>/dev/null || tail -50 /home/${KIOSK_USER}/vdiclient.log"
+echo "    c) 临时把 inidebug 改 True, 读出 proxy= 的值填入 [SpiceProxyRedirect]"
 echo "============================================================"
