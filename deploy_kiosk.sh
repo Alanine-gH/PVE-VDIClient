@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================
-# deploy_kiosk.sh — PVE-VDIClient Debian 13 (Trixie) Interactive one-shot deploy
+# deploy_kiosk.sh — PVE-VDIClient one-shot deploy (Debian 13 thin client; guest VM: Windows / Linux(deepin))
 # 用法/Usage (thin client):
 #   sudo apt install -y git
 #   git clone https://github.com/Alanine-gH/PVE-VDIClient.git
@@ -220,11 +220,29 @@ auto_vmid = ${AUTO_VMID}
 [AdditionalParameters]
 enable-usbredir = true
 enable-usb-autoshare = true
+
+# 每次连接前自动重推断开文件到 VM(自还原客户机必需) | re-push per connect
+[AgentPush]
+agent_push_key = ${APP_DIR}/disconnect_key
+agent_push_file_win = ${APP_DIR}/disconnect.bat
+agent_push_file_linux = ${APP_DIR}/disconnect.sh
 EOF
     ok "配置文件已生成" "Config generated"
 fi
 chmod 600 "${CONFIG_FILE}"
 ok "配置文件权限已收紧 (600)" "Config permissions tightened (600)"
+
+# 追加/确保 [AgentPush] 段(兼容旧 ini, 不覆盖原文件) | ensure AgentPush section for legacy ini
+if ! grep -q '^\[AgentPush\]' "${CONFIG_FILE}" 2>/dev/null; then
+    cat >> "${CONFIG_FILE}" <<EOF
+
+[AgentPush]
+agent_push_key = ${APP_DIR}/disconnect_key
+agent_push_file_win = ${APP_DIR}/disconnect.bat
+agent_push_file_linux = ${APP_DIR}/disconnect.sh
+EOF
+    ok "已追加 AgentPush 配置段" "AgentPush section appended"
+fi
 
 # ---------- 5.5 自动探测 SPICE Proxy / auto spice proxy rewrite ----------
 if [ -n "${TOKEN_NAME:-}" ] && [ -n "${TOKEN_VALUE:-}" ]; then
@@ -360,9 +378,10 @@ chmod +x "${KIOSK_HOME}/.xinitrc"
 ok "开机自启完成 (openbox + Xsession.d, 用户/user: ${KIOSK_USER})" \
    "Boot autostart configured"
 
-# ---------- 8. Windows 一键断开+瘦客户机关机 / one-click disconnect+poweroff ----------
-say "配置 Windows 一键断开(SSH 触发关机)..." \
-    "Setting up Windows one-click disconnect (SSH poweroff)..."
+# ---------- 8. 一键断开+瘦客户机关机 / one-click disconnect+poweroff ----------
+# 客户机 VM 可以是 Windows(disconnect.bat) 或 Linux/deepin(disconnect.sh)
+say "配置一键断开(SSH 触发关机, Windows/Linux 双版本)..." \
+    "Setting up one-click disconnect (SSH poweroff, Windows/Linux)..."
 systemctl enable --now ssh
 KSSH_DIR="${APP_DIR}"
 KSSH_KEY="${KSSH_DIR}/disconnect_key"
@@ -388,6 +407,13 @@ rem PVE-VDIClient disconnect: fix private key ACL then poweroff thin client via 
 icacls "%USERPROFILE%\disconnect_key" /inheritance:r /grant:r "%USERNAME%:R" >nul 2>&1
 ssh -i "%USERPROFILE%\disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} sudo /sbin/poweroff
 EOF
+# Linux/deepin 版: 私钥放 ~/.disconnect_key(隐藏), guest agent 推送后由 vdiclient 修正权限
+cat > "${KSSH_DIR}/disconnect.sh" <<EOF
+#!/bin/sh
+# PVE-VDIClient disconnect (Linux/deepin VM): poweroff thin client via ssh
+ssh -i "\$HOME/.disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} sudo /sbin/poweroff
+EOF
+chmod 755 "${KSSH_DIR}/disconnect.sh"
 cat > "${KSSH_DIR}/windows-disconnect-setup.txt" <<EOF
 ===== Windows 一键断开设置 / Windows one-click disconnect setup =====
 方式A(推荐, 双击即用) | Option A (recommended):
@@ -405,19 +431,20 @@ cat > "${KSSH_DIR}/windows-disconnect-setup.txt" <<EOF
 
 本机 IP/client ip: ${CLIENT_IP}  私钥/privkey: ${KSSH_KEY}
 EOF
-ok "断开链路就绪: 私钥=${KSSH_KEY} 一键脚本=${KSSH_DIR}/disconnect.bat" \
-   "Disconnect chain ready (disconnect.bat included)"
+ok "断开链路就绪: 私钥=${KSSH_KEY} bat=${KSSH_DIR}/disconnect.bat sh=${KSSH_DIR}/disconnect.sh" \
+   "Disconnect chain ready (Windows .bat + Linux .sh included)"
 
-# ---------- 8.5 自动推送 disconnect 文件到 Windows VM / auto push via PVE guest agent ----------
+# ---------- 8.5 自动推送 disconnect 文件到 VM (guest agent, Windows/Linux 双系统) ----------
 # 通过 PVE API + qemu-guest-agent 直写 VM 用户目录, 免 U 盘/HTTP
-# agent 未装/未运行时提示并跳过, 不影响部署
-say "自动推送断开文件到 Windows VM (PVE guest agent)..." \
-    "Auto-pushing disconnect files into the Windows VM via PVE guest agent..."
+# get-osinfo 自动识别客户机系统: Windows 推 .bat 到用户目录, Linux/deepin 推 .sh 到 $HOME
+# agent 未装/未运行时提示并跳过, 不影响部署; vdiclient 每次连接还会自动重推(自还原 VM 免维护)
+say "自动推送断开文件到 VM (自动识别 Windows/Linux 客户机)..." \
+    "Auto-pushing disconnect files into the VM (Windows/Linux auto-detected)..."
 python3 - "${PVE_IP}" "${PVE_PORT}" "${PVE_USER}" "${PVE_BACKEND}" \
     "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" \
-    "${KSSH_KEY}" "${KSSH_DIR}/disconnect.bat" <<'PYEOF'
+    "${KSSH_KEY}" "${KSSH_DIR}/disconnect.bat" "${KSSH_DIR}/disconnect.sh" <<'PYEOF'
 import sys, json, ssl, time, urllib.request, urllib.parse, urllib.error, base64
-ip, port, user, backend, tname, tval, vmid, key_path, bat_path = sys.argv[1:10]
+ip, port, user, backend, tname, tval, vmid, key_path, bat_path, sh_path = sys.argv[1:11]
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 auth = f"PVEAPIToken={user}@{backend}!{tname}={tval}"
 
@@ -429,41 +456,53 @@ def api(path, data=None):
 
 def fail(msg):
     print(f"[WARN] {msg}")
-    print("       推送跳过, 请手动拷贝 disconnect_key + disconnect.bat | push skipped, copy manually")
+    print("       推送跳过(连接时 vdiclient 仍会自动重推) | push skipped, vdiclient re-pushes on connect")
     sys.exit(0)
 
-# 1) 节点 + agent 可用性
+# agent exec: 提交命令并轮询取回 stdout
+def exec_cmd(node, cmd, timeout=10):
+    r = api(f"/nodes/{node}/qemu/{vmid}/agent/exec",
+            {"command": json.dumps(cmd), "arg": json.dumps([])})
+    for _ in range(timeout):
+        s = api(f"/nodes/{node}/qemu/{vmid}/agent/exec-status", {"pid": r["pid"]})
+        if s.get("exited"):
+            return s.get("out-data") or ""
+        time.sleep(1)
+    return ""
+
+# 1) 节点 + agent 可用性 + 客户机系统识别
 try:
     node = api("/api2/json/nodes")[0]["node"]
-    api(f"/nodes/{node}/qemu/{vmid}/agent/get-osinfo")
+    osinfo = api(f"/nodes/{node}/qemu/{vmid}/agent/get-osinfo") or {}
 except urllib.error.HTTPError as e:
     fail(f"qemu-guest-agent 不可用(HTTP {e.code}): VM 内需安装并启用 guest agent | guest agent unavailable")
 except Exception as e:
     fail(f"PVE API 不可达: {e!r} | PVE API unreachable")
-print(f"[INFO] agent 就绪/agent ready, node={node}")
+gname = str(osinfo.get("name") or "").lower()
+is_win = "windows" in gname
+print(f"[INFO] agent 就绪/agent ready, node={node}, guest={osinfo.get('name') or '?'}")
 
-# 2) agent exec 列出 C:\Users, 选一个真实存在的普通用户目录
+# 2) 选目录: Windows=C:\Users\<user>, Linux=$HOME
 try:
-    r = api(f"/nodes/{node}/qemu/{vmid}/agent/exec",
-            {"command": json.dumps(["cmd", "/c", "dir", "/b", "C:\\Users"]),
-             "arg": json.dumps([])})
-    pid = r["pid"]
-    users = []
-    for _ in range(10):
-        s = api(f"/nodes/{node}/qemu/{vmid}/agent/exec-status", {"pid": pid})
-        if s.get("exited"):
-            users = [u for u in (s.get("out-data") or "").split()
-                     if u.lower() not in ("public", "default", "all users")]
-            break
-        time.sleep(1)
+    if is_win:
+        users = [u for u in exec_cmd(node, ["cmd", "/c", "dir", "/b", "C:\\Users"]).split()
+                 if u.lower() not in ("public", "default", "all users")]
+        if not users:
+            fail("C:\\Users 下未找到普通用户目录 | no normal user profile found under C:\\Users")
+        wdir = f"C:\\Users\\{users[0]}"
+        targets = [(key_path, wdir + "\\disconnect_key"), (bat_path, wdir + "\\disconnect.bat")]
+        print(f"[INFO] 目标目录/target: {wdir}")
+    else:
+        lines = exec_cmd(node, ["sh", "-c", "echo $HOME"]).strip().splitlines()
+        home = lines[0].strip() if lines else ""
+        if not home:
+            fail("无法获取 $HOME | cannot determine $HOME")
+        targets = [(key_path, home + "/.disconnect_key"), (sh_path, home + "/disconnect.sh")]
+        print(f"[INFO] 目标目录/target: {home}")
 except Exception as e:
     fail(f"agent exec 失败: {e!r} | agent exec failed")
-if not users:
-    fail("C:\\Users 下未找到普通用户目录 | no normal user profile found under C:\\Users")
-wdir = f"C:\\Users\\{users[0]}"
-print(f"[INFO] 目标目录/target: {wdir}")
 
-# 3) 逐文件 file-open(writer) -> 分块写 base64 -> file-close
+# 3) 逐文件 file-open(writer) -> 分块写 base64 -> file-close; Linux 需 chmod(agent 以 root 写入)
 def push(lpath, rpath):
     b64 = base64.b64encode(open(lpath, "rb").read()).decode()
     h = api(f"/nodes/{node}/qemu/{vmid}/agent/file-open",
@@ -475,14 +514,21 @@ def push(lpath, rpath):
     api(f"/nodes/{node}/qemu/{vmid}/agent/file-close", {"cookie": h})
 
 try:
-    push(key_path, wdir + "\\disconnect_key")
-    push(bat_path, wdir + "\\disconnect.bat")
+    for lp, rp in targets:
+        push(lp, rp)
+    if not is_win:
+        exec_cmd(node, ["sh", "-c",
+                        "chmod 600 " + home + "/.disconnect_key; chmod 755 " + home + "/disconnect.sh"])
 except urllib.error.HTTPError as e:
     fail(f"文件写入失败(HTTP {e.code}) | file write failed")
 except Exception as e:
     fail(f"文件写入失败: {e!r} | file write failed")
-print(f"[ OK ] 已推送到 VM / pushed into VM: {wdir}\\disconnect_key + disconnect.bat")
-print("       Windows 里双击 disconnect.bat 即关机 / double-click disconnect.bat to poweroff")
+print(f"[ OK ] 已推送到 VM / pushed into VM: {targets[0][1]} + {targets[1][1]}")
+if is_win:
+    print("       Windows 里双击 disconnect.bat 即关机 / double-click disconnect.bat to poweroff")
+else:
+    print("       deepin 桌面双击 disconnect.sh 选'运行', 或终端执行 ~/disconnect.sh 即关机")
+print("       提示: vdiclient 每次连接前自动重推, 自还原 VM 免维护 | re-pushed on every connect")
 PYEOF
 
 # ---------- 9. 完成提示 / final hints ----------
@@ -499,6 +545,11 @@ echo "    VM 硬件 -> 添加 -> USB 设备 -> 勾选 usb3"
 echo " 4. Windows 断开设置/windows disconnect setup:"
 echo "    拷 disconnect_key + disconnect.bat 到 Windows 用户目录, 双击即关机"
 echo "    ${KSSH_DIR}/windows-disconnect-setup.txt"
-echo " 5. 客户端日志/client log:"
+echo " 5. Linux/deepin 客户机 VM 注意事项/deepin VM notes:"
+echo "    VM 硬件显示器须为 SPICE(qxl); VM 内安装 guest agent:"
+echo "      sudo apt install qemu-guest-agent spice-vdagent && 重启/reboot"
+echo "    断开脚本 disconnect.sh 每次连接自动重推(自还原 VM 无需保存基线)"
+echo "    双击 disconnect.sh 选'运行'或终端 ~/disconnect.sh 即关机瘦客户机"
+echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
 echo "============================================================"

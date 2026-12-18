@@ -28,6 +28,7 @@ class G:
 	#########
 	inidebug = False
 	addl_params = None
+	agent_push = None
 	imagefile = None
 	kiosk = False
 	auto_exit = False
@@ -243,6 +244,16 @@ def loadconfig(config_location = None, config_type='file', config_username = Non
 				G.addl_params[key] = '0'
 			else:
 				G.addl_params[key] = str(config['AdditionalParameters'][key]).strip()
+	if 'AgentPush' in config:
+		agentpush = config['AgentPush']
+		push = {}
+		for optname, attrname in (('agent_push_key', 'key'),
+								  ('agent_push_file_win', 'file_win'),
+								  ('agent_push_file_linux', 'file_linux')):
+			if optname in agentpush and str(agentpush[optname]).strip():
+				push[attrname] = os.path.expanduser(str(agentpush[optname]).strip())
+		if push.get('key'):
+			G.agent_push = push
 	return True
 
 def get_hidden_root():
@@ -581,6 +592,64 @@ def spawn_viewer(inistring):
 		pass
 	return True
 
+def agent_push_disconnect(vmnode, vmid):
+	# Re-push one-click disconnect files into the VM on every connect.
+	# Needed for self-restoring guests (e.g. deepin): deploy-time push is wiped on reboot.
+	push = G.agent_push
+	if not push or not G.proxmox:
+		return
+	qemu = G.proxmox.nodes(vmnode).qemu(str(vmid))
+	try:
+		osinfo = qemu.agent('get-osinfo').get() or {}
+	except Exception:
+		return # guest agent not installed/running, deploy-time push may still be there
+	is_win = 'windows' in str(osinfo.get('name') or '').lower()
+	src = push.get('file_win') if is_win else push.get('file_linux')
+	if not src or not os.path.isfile(src) or not os.path.isfile(push['key']):
+		return
+	try:
+		key_data = base64.b64encode(open(push['key'], 'rb').read()).decode()
+		file_data = base64.b64encode(open(src, 'rb').read()).decode()
+		if is_win:
+			out = ''
+			r = qemu.agent('exec').post(command=json.dumps(['cmd', '/c', 'dir', '/b', 'C:\\Users']), arg=json.dumps([]))
+			for _ in range(10):
+				s = qemu.agent('exec-status').post(pid=r['pid'])
+				if s.get('exited'):
+					out = s.get('out-data') or ''
+					break
+				sleep(1)
+			users = [u for u in out.split() if u.lower() not in ('public', 'default', 'all users')]
+			if not users:
+				return
+			udir = f'C:\\Users\\{users[0]}'
+			targets = [(key_data, udir + '\\disconnect_key'), (file_data, udir + '\\disconnect.bat')]
+		else:
+			home = ''
+			r = qemu.agent('exec').post(command=json.dumps(['sh', '-c', 'echo $HOME']), arg=json.dumps([]))
+			for _ in range(10):
+				s = qemu.agent('exec-status').post(pid=r['pid'])
+				if s.get('exited'):
+					lines = (s.get('out-data') or '').strip().splitlines()
+					home = lines[0].strip() if lines else ''
+					break
+				sleep(1)
+			if not home:
+				return
+			targets = [(key_data, home + '/.disconnect_key'), (file_data, home + '/disconnect.sh')]
+		for data, rpath in targets:
+			h = qemu.agent('file-open').post(file=rpath, writer=1)['cookie']
+			CH = 30000
+			for i in range(0, len(data), CH):
+				qemu.agent('file-write').post(cookie=h, content=data[i:i+CH])
+			qemu.agent('file-close').post(cookie=h)
+		if not is_win:
+			# guest agent writes files as root, fix perms so ssh accepts the key
+			qemu.agent('exec').post(command=json.dumps(['sh', '-c',
+				f'chmod 600 {home}/.disconnect_key && chmod 755 {home}/disconnect.sh']), arg=json.dumps([]))
+	except Exception:
+		return # best effort: never block the SPICE session on push failure
+
 def vmaction(vmnode, vmid, vmtype, action='connect'):
 	status = False
 	if vmtype == 'qemu':
@@ -665,6 +734,9 @@ def vmaction(vmnode, vmid, vmtype, action='connect'):
 			return status
 	if action == 'reload':
 		return
+	if vmtype == 'qemu':
+		# 连接前重推断开文件(自还原 VM 每次开机都会丢失) | re-push disconnect files per connect
+		agent_push_disconnect(vmnode, vmid)
 	try:
 		if vmtype == 'qemu':
 			spiceconfig = G.proxmox.nodes(vmnode).qemu(str(vmid)).spiceproxy.post()
