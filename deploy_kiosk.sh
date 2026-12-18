@@ -410,7 +410,8 @@ icacls "%USERPROFILE%\disconnect_key" /inheritance:r /grant:r "%USERNAME%:R" >nu
 rem [r] pattern avoids pkill matching its own sh -c wrapper
 ssh -i "%USERPROFILE%\disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} "pkill -f '[r]emote-viewer'; sleep 1; sudo /sbin/poweroff"
 EOF
-# Linux/deepin 版: 私钥放 ~/.disconnect_key(隐藏), guest agent 推送后由 vdiclient 修正权限
+# Linux/deepin 版(本地名 disconnect.sh, 推到 VM 后重命名为 桌面/点击我关机.sh):
+# 私钥放 ~/.disconnect_key(隐藏), guest agent 推送后由 vdiclient 修正权限
 cat > "${KSSH_DIR}/disconnect.sh" <<EOF
 #!/bin/sh
 # PVE-VDIClient disconnect (Linux/deepin VM): kill remote-viewer then poweroff thin client
@@ -439,7 +440,7 @@ ok "断开链路就绪: 私钥=${KSSH_KEY} bat=${KSSH_DIR}/disconnect.bat sh=${K
 
 # ---------- 8.5 自动推送 disconnect 文件到 VM (guest agent, Windows/Linux 双系统) ----------
 # 通过 PVE API + qemu-guest-agent 直写 VM 用户目录, 免 U 盘/HTTP
-# get-osinfo 自动识别客户机系统: Windows 推 .bat 到用户目录, Linux/deepin 推 .sh 到 $HOME
+# get-osinfo 自动识别客户机系统: Windows 推 .bat 到用户目录, Linux/deepin 推 桌面/点击我关机.sh
 # agent 未装/未运行时提示并跳过, 不影响部署; vdiclient 每次连接还会自动重推(自还原 VM 免维护)
 say "自动推送断开文件到 VM (自动识别 Windows/Linux 客户机)..." \
     "Auto-pushing disconnect files into the VM (Windows/Linux auto-detected)..."
@@ -500,8 +501,12 @@ try:
         home = lines[0].strip() if lines else ""
         if not home:
             fail("无法获取 $HOME | cannot determine $HOME")
-        targets = [(key_path, home + "/.disconnect_key"), (sh_path, home + "/disconnect.sh")]
-        print(f"[INFO] 目标目录/target: {home}")
+        # 脚本放桌面并命名为 点击我关机.sh(Desktop 不存在则自动创建)
+        desktop = home + "/Desktop"
+        exec_cmd(node, ["sh", "-c", "mkdir -p '" + desktop + "'"])
+        sh_remote = desktop + "/点击我关机.sh"
+        targets = [(key_path, home + "/.disconnect_key"), (sh_path, sh_remote)]
+        print(f"[INFO] 目标文件/target: {sh_remote}")
 except Exception as e:
     fail(f"agent exec 失败: {e!r} | agent exec failed")
 
@@ -521,7 +526,7 @@ try:
         push(lp, rp)
     if not is_win:
         exec_cmd(node, ["sh", "-c",
-                        "chmod 600 " + home + "/.disconnect_key; chmod 755 " + home + "/disconnect.sh"])
+                        "chmod 600 '" + home + "/.disconnect_key'; chmod 755 '" + sh_remote + "'"])
 except urllib.error.HTTPError as e:
     fail(f"文件写入失败(HTTP {e.code}) | file write failed")
 except Exception as e:
@@ -530,7 +535,7 @@ print(f"[ OK ] 已推送到 VM / pushed into VM: {targets[0][1]} + {targets[1][1
 if is_win:
     print("       Windows 里双击 disconnect.bat: 先断开会话再关机 / drops session then powers off")
 else:
-    print("       deepin 桌面双击 disconnect.sh 选'运行'或终端执行: 先断开会话再关机")
+    print("       deepin 桌面双击 点击我关机.sh 选'运行'或终端执行: 先断开会话再关机")
 print("       提示: vdiclient 每次连接前自动重推, 自还原 VM 免维护 | re-pushed on every connect")
 PYEOF
 
@@ -551,8 +556,8 @@ echo "    ${KSSH_DIR}/windows-disconnect-setup.txt"
 echo " 5. Linux/deepin 客户机 VM 注意事项/deepin VM notes:"
 echo "    VM 硬件显示器须为 SPICE(qxl); VM 内安装 guest agent:"
 echo "      sudo apt install qemu-guest-agent spice-vdagent && 重启/reboot"
-echo "    断开脚本 disconnect.sh 每次连接自动重推(自还原 VM 无需保存基线)"
-echo "    双击 disconnect.sh 选'运行'或终端 ~/disconnect.sh = 断开会话+关机瘦客户机"
+echo "    桌面脚本 点击我关机.sh 每次连接自动重推(自还原 VM 无需保存基线)"
+echo "    桌面双击 点击我关机.sh = 断开会话+关机瘦客户机(脚本内容先 pkill remote-viewer)"
 echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
 echo "============================================================"

@@ -636,7 +636,10 @@ def agent_push_disconnect(vmnode, vmid):
 				sleep(1)
 			if not home:
 				return
-			targets = [(key_data, home + '/.disconnect_key'), (file_data, home + '/disconnect.sh')]
+			desktop = home + '/Desktop'
+			qemu.agent('exec').post(command=json.dumps(['sh', '-c', f"mkdir -p '{desktop}'"]), arg=json.dumps([]))
+			sh_remote = desktop + '/点击我关机.sh'
+			targets = [(key_data, home + '/.disconnect_key'), (file_data, sh_remote)]
 		for data, rpath in targets:
 			h = qemu.agent('file-open').post(file=rpath, writer=1)['cookie']
 			CH = 30000
@@ -646,7 +649,7 @@ def agent_push_disconnect(vmnode, vmid):
 		if not is_win:
 			# guest agent writes files as root, fix perms so ssh accepts the key
 			qemu.agent('exec').post(command=json.dumps(['sh', '-c',
-				f'chmod 600 {home}/.disconnect_key && chmod 755 {home}/disconnect.sh']), arg=json.dumps([]))
+				f"chmod 600 '{home}/.disconnect_key' && chmod 755 '{sh_remote}'"]), arg=json.dumps([]))
 	except Exception:
 		return # best effort: never block the SPICE session on push failure
 
