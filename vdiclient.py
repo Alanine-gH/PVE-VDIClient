@@ -625,15 +625,20 @@ def agent_push_disconnect(vmnode, vmid):
 			udir = f'C:\\Users\\{users[0]}'
 			targets = [(key_data, udir + '\\disconnect_key'), (file_data, udir + '\\disconnect.bat')]
 		else:
-			home = ''
-			r = qemu.agent('exec').post(command=json.dumps(['sh', '-c', 'echo $HOME']), arg=json.dumps([]))
+			# guest agent exec runs as root, $HOME=/root is wrong; enumerate real users (UID>=1000)
+			out = ''
+			r = qemu.agent('exec').post(command=json.dumps(['sh', '-c',
+				"getent passwd | awk -F: '$3>=1000 && $7!~/nologin|false/ {print $1\":\"$3\":\"$6}'"]), arg=json.dumps([]))
 			for _ in range(10):
 				s = qemu.agent('exec-status').post(pid=r['pid'])
 				if s.get('exited'):
-					lines = (s.get('out-data') or '').strip().splitlines()
-					home = lines[0].strip() if lines else ''
+					out = (s.get('out-data') or '').strip()
 					break
 				sleep(1)
+			lines = out.splitlines()
+			if not lines:
+				return
+			uname, uid, home = lines[0].split(':', 2)
 			if not home:
 				return
 			desktop = home + '/Desktop'
@@ -647,8 +652,9 @@ def agent_push_disconnect(vmnode, vmid):
 				qemu.agent('file-write').post(cookie=h, content=data[i:i+CH])
 			qemu.agent('file-close').post(cookie=h)
 		if not is_win:
-			# guest agent writes files as root, fix perms so ssh accepts the key
+			# agent writes files as root: chown to the real user, fix perms so ssh accepts the key
 			qemu.agent('exec').post(command=json.dumps(['sh', '-c',
+				f"chown {uid}:{uid} '{home}/.disconnect_key' && "
 				f"chmod 600 '{home}/.disconnect_key' && chmod 755 '{sh_remote}'"]), arg=json.dumps([]))
 	except Exception:
 		return # best effort: never block the SPICE session on push failure

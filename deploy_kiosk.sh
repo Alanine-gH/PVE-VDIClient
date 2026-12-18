@@ -497,16 +497,20 @@ try:
         targets = [(key_path, wdir + "\\disconnect_key"), (bat_path, wdir + "\\disconnect.bat")]
         print(f"[INFO] 目标目录/target: {wdir}")
     else:
-        lines = exec_cmd(node, ["sh", "-c", "echo $HOME"]).strip().splitlines()
-        home = lines[0].strip() if lines else ""
+        # guest agent exec 以 root 运行, $HOME=/root 是错的; 枚举真实普通用户(UID>=1000)
+        lines = exec_cmd(node, ["sh", "-c",
+            "getent passwd | awk -F: '$3>=1000 && $7!~/nologin|false/ {print $1\":\"$3\":\"$6}'"]).strip().splitlines()
+        if not lines:
+            fail("未找到普通用户(UID>=1000) | no regular user found")
+        uname, uid, home = lines[0].split(":", 2)
         if not home:
-            fail("无法获取 $HOME | cannot determine $HOME")
+            fail("普通用户无有效主目录 | no valid home dir")
         # 脚本放桌面并命名为 点击我关机.sh(Desktop 不存在则自动创建)
         desktop = home + "/Desktop"
         exec_cmd(node, ["sh", "-c", "mkdir -p '" + desktop + "'"])
         sh_remote = desktop + "/点击我关机.sh"
         targets = [(key_path, home + "/.disconnect_key"), (sh_path, sh_remote)]
-        print(f"[INFO] 目标文件/target: {sh_remote}")
+        print(f"[INFO] 目标/target: {uname} -> {sh_remote}")
 except Exception as e:
     fail(f"agent exec 失败: {e!r} | agent exec failed")
 
@@ -526,6 +530,7 @@ try:
         push(lp, rp)
     if not is_win:
         exec_cmd(node, ["sh", "-c",
+                        "chown " + uid + ":" + uid + " '" + home + "/.disconnect_key'; "
                         "chmod 600 '" + home + "/.disconnect_key'; chmod 755 '" + sh_remote + "'"])
 except urllib.error.HTTPError as e:
     fail(f"文件写入失败(HTTP {e.code}) | file write failed")
