@@ -2,3 +2,4 @@
 *.sh text eol=lf
 *.ini text eol=lf
 *.template text eol=lf
+*.desktop text eol=lf
