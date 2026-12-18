@@ -367,6 +367,10 @@ if [ -x "${VENV_PY}" ] && ! pgrep -f 'vdiclient\\.py' >/dev/null 2>&1; then
     (${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE} \\
         >> ${KIOSK_HOME}/vdiclient.log 2>&1) &
 fi
+if [ -x "${VENV_PY}" ] && ! pgrep -f 'poweroff_watchdog\\.py' >/dev/null 2>&1; then
+    (${VENV_PY} ${APP_DIR}/poweroff_watchdog.py --config_location ${CONFIG_FILE} \\
+        >> ${KIOSK_HOME}/watchdog.log 2>&1) &
+fi
 EOF
 chmod 644 /etc/X11/Xsession.d/95vdiclient-autostart
 cat > "${KIOSK_HOME}/.xinitrc" <<EOF
@@ -380,8 +384,8 @@ ok "开机自启完成 (openbox + Xsession.d, 用户/user: ${KIOSK_USER})" \
 
 # ---------- 8. 一键断开+瘦客户机关机 / one-click disconnect+poweroff ----------
 # 客户机 VM 可以是 Windows(disconnect.bat) 或 Linux/deepin(disconnect.sh)
-say "配置一键断开(SSH 触发关机, Windows/Linux 双版本)..." \
-    "Setting up one-click disconnect (SSH poweroff, Windows/Linux)..."
+say "配置一键断开(标记文件+看门狗读秒关机, Windows/Linux 双版本)..." \
+    "Setting up one-click disconnect (flag file + watchdog countdown, Windows/Linux)..."
 systemctl enable --now ssh
 KSSH_DIR="${APP_DIR}"
 KSSH_KEY="${KSSH_DIR}/disconnect_key"
@@ -400,47 +404,42 @@ EOF
 chmod 440 /etc/sudoers.d/vdiclient-kiosk-poweroff
 visudo -c -q || die "sudoers 校验失败" "sudoers validation failed"
 CLIENT_IP=$(hostname -I | awk '{print $1}')
-# 一键脚本两步: 1) ssh 杀掉瘦客户机上的 remote-viewer 主动断开 SPICE 会话
-#              2) sudo poweroff 关闭瘦客户机 (VM 继续运行)
-# Windows bat 自带私钥权限修复(ssh 会拒绝权限过宽的私钥)
+# 一键断开方案(反向通道版): VM 无法直连瘦客户机 SSH, 且 SPICE 通道不经客户机网卡,
+# VM 内脚本无法直接掐断连接 -> 改为标记文件 + 瘦客户机看门狗:
+#   VM 脚本只写标记(/tmp/vdi-poweroff-request 或 C:\Users\Public\...),
+#   poweroff_watchdog.py 经 PVE API + guest agent 轮询标记/监控 remote-viewer 退出,
+#   弹双语读秒窗(10 秒), 按 ESC 取消, 超时自动关机瘦客户机。
+# sudoers 仍只放行 poweroff(看门狗需要); SSH 密钥链路保留用于手工排查。
 cat > "${KSSH_DIR}/disconnect.bat" <<EOF
 @echo off
-rem PVE-VDIClient disconnect: kill remote-viewer (drop SPICE session) then poweroff thin client
-icacls "%USERPROFILE%\disconnect_key" /inheritance:r /grant:r "%USERNAME%:R" >nul 2>&1
-rem [r] pattern avoids pkill matching its own sh -c wrapper
-ssh -i "%USERPROFILE%\disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} "pkill -f '[r]emote-viewer'; sleep 1; sudo /sbin/poweroff"
+rem PVE-VDIClient one-click: drop a flag file; the thin-client watchdog (polling via PVE guest agent) starts the poweroff countdown
+type nul > "%PUBLIC%\vdi-poweroff-request"
 EOF
-# Linux/deepin 版(本地名 disconnect.sh, 推到 VM 后重命名为 桌面/点击我关机.sh):
-# 私钥放 ~/.disconnect_key(隐藏), guest agent 推送后由 vdiclient 修正权限
+# Linux/deepin 版(本地名 disconnect.sh, 推到 VM 后重命名为 桌面/点我关机.sh): 只写标记文件
 cat > "${KSSH_DIR}/disconnect.sh" <<EOF
 #!/bin/sh
-# PVE-VDIClient disconnect (Linux/deepin VM): kill remote-viewer then poweroff thin client
-ssh -i "\$HOME/.disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} "pkill -f '[r]emote-viewer'; sleep 1; sudo /sbin/poweroff"
+# PVE-VDIClient one-click (Linux/deepin VM): drop flag file; thin-client watchdog starts countdown
+touch /tmp/vdi-poweroff-request
 EOF
 chmod 755 "${KSSH_DIR}/disconnect.sh"
 cat > "${KSSH_DIR}/windows-disconnect-setup.txt" <<EOF
 ===== Windows 一键断开设置 / Windows one-click disconnect setup =====
-方式A(推荐, 双击即用) | Option A (recommended):
-  1. 用U盘把 disconnect_key 和 disconnect.bat 拷到 C:\Users\<你>\ 目录
-     copy disconnect_key + disconnect.bat to C:\Users\<you>\
-  2. 双击 disconnect.bat: 先断开会话, 再关闭瘦客户机, VM 继续运行
-      double-click: drops SPICE session first, then powers off client, VM keeps running
+disconnect.bat 现为标记文件版: 双击后写入 %PUBLIC%\vdi-poweroff-request,
+瘦客户机看门狗(经 PVE guest agent 轮询)读到标记后弹出双语读秒窗口,
+按 ESC 取消, 超时自动关机瘦客户机, VM 继续运行。
+disconnect.bat drops a flag file; the thin-client watchdog polls it via the PVE
+guest agent, shows a bilingual countdown, ESC cancels, timeout powers off the
+client while the VM keeps running.
 
-方式B(桌面快捷方式) | Option B (shortcut):
-  目标/target(单行/one line):
-  C:\Windows\System32\cmd.exe /c ssh -i %USERPROFILE%\disconnect_key -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} "pkill -f '[r]emote-viewer'; sleep 1; sudo /sbin/poweroff"
-  名称/name: 断开连接 Disconnect
-  注意: Windows 首次运行若报 'Permissions for ... too open', 用方式A的bat(自带icacls修复)
-  if ssh complains 'permissions too open', run disconnect.bat once (fixes ACL)
-
-本机 IP/client ip: ${CLIENT_IP}  私钥/privkey: ${KSSH_KEY}
+需要/Requirements: Windows VM 内安装 qemu-guest-agent; 瘦客户机已部署 poweroff_watchdog.py
+本机 IP/client ip: ${CLIENT_IP}  私钥(仅手工排查用/debug only): ${KSSH_KEY}
 EOF
-ok "断开链路就绪: 私钥=${KSSH_KEY} bat=${KSSH_DIR}/disconnect.bat sh=${KSSH_DIR}/disconnect.sh" \
-   "Disconnect chain ready (Windows .bat + Linux .sh included)"
+ok "断开链路就绪(标记文件+看门狗): bat=${KSSH_DIR}/disconnect.bat sh=${KSSH_DIR}/disconnect.sh" \
+   "Disconnect chain ready (flag-file + watchdog mode)"
 
 # ---------- 8.5 自动推送 disconnect 文件到 VM (guest agent, Windows/Linux 双系统) ----------
 # 通过 PVE API + qemu-guest-agent 直写 VM 用户目录, 免 U 盘/HTTP
-# get-osinfo 自动识别客户机系统: Windows 推 .bat 到用户目录, Linux/deepin 推 桌面/点击我关机.sh
+# get-osinfo 自动识别客户机系统: Windows 推 .bat 到用户目录, Linux/deepin 推 桌面/点我关机.sh
 # agent 未装/未运行时提示并跳过, 不影响部署; vdiclient 每次连接还会自动重推(自还原 VM 免维护)
 say "自动推送断开文件到 VM (自动识别 Windows/Linux 客户机)..." \
     "Auto-pushing disconnect files into the VM (Windows/Linux auto-detected)..."
@@ -505,10 +504,10 @@ try:
         uname, uid, home = lines[0].split(":", 2)
         if not home:
             fail("普通用户无有效主目录 | no valid home dir")
-        # 脚本放桌面并命名为 点击我关机.sh(Desktop 不存在则自动创建)
+        # 脚本放桌面并命名为 点我关机.sh(Desktop 不存在则自动创建)
         desktop = home + "/Desktop"
         exec_cmd(node, ["sh", "-c", "mkdir -p '" + desktop + "'"])
-        sh_remote = desktop + "/点击我关机.sh"
+        sh_remote = desktop + "/点我关机.sh"
         targets = [(key_path, home + "/.disconnect_key"), (sh_path, sh_remote)]
         print(f"[INFO] 目标/target: {uname} -> {sh_remote}")
 except Exception as e:
@@ -538,9 +537,9 @@ except Exception as e:
     fail(f"文件写入失败: {e!r} | file write failed")
 print(f"[ OK ] 已推送到 VM / pushed into VM: {targets[0][1]} + {targets[1][1]}")
 if is_win:
-    print("       Windows 里双击 disconnect.bat: 先断开会话再关机 / drops session then powers off")
+    print("       Windows 里双击 disconnect.bat: 写标记, 瘦客户机看门狗读秒后关机(ESC 可取消)")
 else:
-    print("       deepin 桌面双击 点击我关机.sh 选'运行'或终端执行: 先断开会话再关机")
+    print("       deepin 桌面双击 点我关机.sh 选'运行': 瘦客户机读秒后关机(ESC 可取消)")
 print("       提示: vdiclient 每次连接前自动重推, 自还原 VM 免维护 | re-pushed on every connect")
 PYEOF
 
@@ -561,8 +560,9 @@ echo "    ${KSSH_DIR}/windows-disconnect-setup.txt"
 echo " 5. Linux/deepin 客户机 VM 注意事项/deepin VM notes:"
 echo "    VM 硬件显示器须为 SPICE(qxl); VM 内安装 guest agent:"
 echo "      sudo apt install qemu-guest-agent spice-vdagent && 重启/reboot"
-echo "    桌面脚本 点击我关机.sh 每次连接自动重推(自还原 VM 无需保存基线)"
-echo "    桌面双击 点击我关机.sh = 断开会话+关机瘦客户机(脚本内容先 pkill remote-viewer)"
+echo "    桌面脚本 点我关机.sh 每次连接自动重推(自还原 VM 无需保存基线)"
+echo "    桌面双击 点我关机.sh = 瘦客户机弹出双语读秒(10秒)后自动关机, 按 ESC 取消"
+echo "    另: remote-viewer 退出(kiosk 断开)也会触发同一读秒关机"
 echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
 echo "============================================================"

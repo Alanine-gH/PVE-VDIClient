@@ -643,7 +643,7 @@ def agent_push_disconnect(vmnode, vmid):
 				return
 			desktop = home + '/Desktop'
 			qemu.agent('exec').post(command=json.dumps(['sh', '-c', f"mkdir -p '{desktop}'"]), arg=json.dumps([]))
-			sh_remote = desktop + '/点击我关机.sh'
+			sh_remote = desktop + '/点我关机.sh'
 			targets = [(key_data, home + '/.disconnect_key'), (file_data, sh_remote)]
 		for data, rpath in targets:
 			h = qemu.agent('file-open').post(file=rpath, writer=1)['cookie']
