@@ -400,18 +400,21 @@ EOF
 chmod 440 /etc/sudoers.d/vdiclient-kiosk-poweroff
 visudo -c -q || die "sudoers 校验失败" "sudoers validation failed"
 CLIENT_IP=$(hostname -I | awk '{print $1}')
-# 一键 bat: 自带私钥权限修复(Windows 上 ssh 会拒绝权限过宽的私钥)
+# 一键脚本两步: 1) ssh 杀掉瘦客户机上的 remote-viewer 主动断开 SPICE 会话
+#              2) sudo poweroff 关闭瘦客户机 (VM 继续运行)
+# Windows bat 自带私钥权限修复(ssh 会拒绝权限过宽的私钥)
 cat > "${KSSH_DIR}/disconnect.bat" <<EOF
 @echo off
-rem PVE-VDIClient disconnect: fix private key ACL then poweroff thin client via ssh
+rem PVE-VDIClient disconnect: kill remote-viewer (drop SPICE session) then poweroff thin client
 icacls "%USERPROFILE%\disconnect_key" /inheritance:r /grant:r "%USERNAME%:R" >nul 2>&1
-ssh -i "%USERPROFILE%\disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} sudo /sbin/poweroff
+rem [r] pattern avoids pkill matching its own sh -c wrapper
+ssh -i "%USERPROFILE%\disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} "pkill -f '[r]emote-viewer'; sleep 1; sudo /sbin/poweroff"
 EOF
 # Linux/deepin 版: 私钥放 ~/.disconnect_key(隐藏), guest agent 推送后由 vdiclient 修正权限
 cat > "${KSSH_DIR}/disconnect.sh" <<EOF
 #!/bin/sh
-# PVE-VDIClient disconnect (Linux/deepin VM): poweroff thin client via ssh
-ssh -i "\$HOME/.disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} sudo /sbin/poweroff
+# PVE-VDIClient disconnect (Linux/deepin VM): kill remote-viewer then poweroff thin client
+ssh -i "\$HOME/.disconnect_key" -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} "pkill -f '[r]emote-viewer'; sleep 1; sudo /sbin/poweroff"
 EOF
 chmod 755 "${KSSH_DIR}/disconnect.sh"
 cat > "${KSSH_DIR}/windows-disconnect-setup.txt" <<EOF
@@ -419,12 +422,12 @@ cat > "${KSSH_DIR}/windows-disconnect-setup.txt" <<EOF
 方式A(推荐, 双击即用) | Option A (recommended):
   1. 用U盘把 disconnect_key 和 disconnect.bat 拷到 C:\Users\<你>\ 目录
      copy disconnect_key + disconnect.bat to C:\Users\<you>\
-  2. 双击 disconnect.bat 即可: 瘦客户机关机, 会话断开, VM 继续运行
-     double-click disconnect.bat: client powers off, VM keeps running
+  2. 双击 disconnect.bat: 先断开会话, 再关闭瘦客户机, VM 继续运行
+      double-click: drops SPICE session first, then powers off client, VM keeps running
 
 方式B(桌面快捷方式) | Option B (shortcut):
   目标/target(单行/one line):
-  C:\Windows\System32\cmd.exe /c ssh -i %USERPROFILE%\disconnect_key -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} sudo /sbin/poweroff
+  C:\Windows\System32\cmd.exe /c ssh -i %USERPROFILE%\disconnect_key -o StrictHostKeyChecking=no kiosk@${CLIENT_IP} "pkill -f '[r]emote-viewer'; sleep 1; sudo /sbin/poweroff"
   名称/name: 断开连接 Disconnect
   注意: Windows 首次运行若报 'Permissions for ... too open', 用方式A的bat(自带icacls修复)
   if ssh complains 'permissions too open', run disconnect.bat once (fixes ACL)
@@ -525,9 +528,9 @@ except Exception as e:
     fail(f"文件写入失败: {e!r} | file write failed")
 print(f"[ OK ] 已推送到 VM / pushed into VM: {targets[0][1]} + {targets[1][1]}")
 if is_win:
-    print("       Windows 里双击 disconnect.bat 即关机 / double-click disconnect.bat to poweroff")
+    print("       Windows 里双击 disconnect.bat: 先断开会话再关机 / drops session then powers off")
 else:
-    print("       deepin 桌面双击 disconnect.sh 选'运行', 或终端执行 ~/disconnect.sh 即关机")
+    print("       deepin 桌面双击 disconnect.sh 选'运行'或终端执行: 先断开会话再关机")
 print("       提示: vdiclient 每次连接前自动重推, 自还原 VM 免维护 | re-pushed on every connect")
 PYEOF
 
@@ -543,13 +546,13 @@ echo "    sudo systemctl restart lightdm  或/或  sudo reboot"
 echo " 3. USB 插入即用前提/PnP USB prerequisite (PVE 网页):"
 echo "    VM 硬件 -> 添加 -> USB 设备 -> 勾选 usb3"
 echo " 4. Windows 断开设置/windows disconnect setup:"
-echo "    拷 disconnect_key + disconnect.bat 到 Windows 用户目录, 双击即关机"
+echo "    拷 disconnect_key + disconnect.bat 到 Windows 用户目录, 双击=断开会话+关机"
 echo "    ${KSSH_DIR}/windows-disconnect-setup.txt"
 echo " 5. Linux/deepin 客户机 VM 注意事项/deepin VM notes:"
 echo "    VM 硬件显示器须为 SPICE(qxl); VM 内安装 guest agent:"
 echo "      sudo apt install qemu-guest-agent spice-vdagent && 重启/reboot"
 echo "    断开脚本 disconnect.sh 每次连接自动重推(自还原 VM 无需保存基线)"
-echo "    双击 disconnect.sh 选'运行'或终端 ~/disconnect.sh 即关机瘦客户机"
+echo "    双击 disconnect.sh 选'运行'或终端 ~/disconnect.sh = 断开会话+关机瘦客户机"
 echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
 echo "============================================================"
