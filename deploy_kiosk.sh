@@ -186,8 +186,8 @@ logo = vdiclient.png
 kiosk = True
 # 全屏 | fullscreen
 fullscreen = True
-# remote-viewer Kiosk 启动; 调试改 False | viewer kiosk
-viewer_kiosk = True
+# remote-viewer Kiosk 启动(True=隐藏顶部菜单, 调试可改 False) | viewer kiosk
+viewer_kiosk = False
 # 连接前显示 SPICE ini(排查用) | show vv file before connect
 inidebug = False
 # 客户机类型 | guest types: both / lxc / qemu
