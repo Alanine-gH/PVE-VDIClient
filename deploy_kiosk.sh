@@ -228,6 +228,14 @@ agent_push_file_win = ${APP_DIR}/disconnect.bat
 agent_push_file_linux = ${APP_DIR}/disconnect.sh
 EOF
     ok "配置文件已生成" "Config generated"
+    # 生成后立即校验, 防止磁盘满等写入失败留下空 ini / validate right after write
+    python3 - "${CONFIG_FILE}" <<'PYEOF' || die "ini 生成后校验失败(疑似磁盘满), 先执行 df -h 排查" \
+        "Generated ini failed validation (disk full?), run df -h first"
+import sys, configparser
+cp = configparser.ConfigParser(delimiters='=')
+cp.read(sys.argv[1])
+sys.exit(0 if cp.sections() else 1)
+PYEOF
 fi
 chmod 600 "${CONFIG_FILE}"
 ok "配置文件权限已收紧 (600)" "Config permissions tightened (600)"
