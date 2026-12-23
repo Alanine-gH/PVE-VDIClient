@@ -735,6 +735,300 @@ else:
 print("       提示: vdiclient 每次连接前自动重推, 自还原 VM 免维护 | re-pushed on every connect")
 PYEOF
 
+# ---------- 8.9 部署自检 / post-deploy self-check ----------
+# 目标: 脚本跑完就能判断"能不能连上", 不靠人工逐项排查
+say "开始部署自检..." "Running post-deploy self-check..."
+CHK_PASS=0; CHK_FAIL=0; CHK_WARN=0
+chk_ok() {
+    CHK_PASS=$((CHK_PASS+1))
+    printf "  ${C_G}[PASS]${C_N} %s\n" "$1"
+    return 0
+}
+chk_bad() { # 阻塞项: 不修好连不上
+    CHK_FAIL=$((CHK_FAIL+1))
+    printf "  ${C_R}[FAIL]${C_N} %s\n" "$1"
+    if [ -n "${2:-}" ]; then printf "         ${C_Y}修复/fix:${C_N} %s\n" "$2"; fi
+    return 0
+}
+chk_warn() { # 非阻塞项
+    CHK_WARN=$((CHK_WARN+1))
+    printf "  ${C_Y}[WARN]${C_N} %s\n" "$1"
+    if [ -n "${2:-}" ]; then printf "         %s\n" "$2"; fi
+    return 0
+}
+
+# 1) 磁盘余量(空 ini 事故的根源)
+AVAIL_MB=$(df -Pm "${APP_DIR}" 2>/dev/null | awk 'NR==2{print $4}') || true
+if [ -n "${AVAIL_MB}" ] && [ "${AVAIL_MB}" -ge 300 ] 2>/dev/null; then
+    chk_ok "磁盘余量 ${AVAIL_MB}MB (>=300MB)"
+else
+    chk_bad "磁盘余量不足: ${AVAIL_MB:-未知}MB" "清理后重跑: df -h ${APP_DIR}"
+fi
+
+# 2) venv 与 Python 依赖
+if "${VENV_PY}" -c 'import proxmoxer, requests, customtkinter' 2>/dev/null; then
+    chk_ok "Python 依赖可导入 (proxmoxer/requests/customtkinter)"
+else
+    chk_bad "Python 依赖缺失或导入失败" "${VENV_PY} -m pip install -r ${APP_DIR}/requirements.txt"
+fi
+
+# 3) 源码可解析
+if "${VENV_PY}" -c "import ast;ast.parse(open('${APP_DIR}/vdiclient.py',encoding='utf-8').read());ast.parse(open('${APP_DIR}/poweroff_watchdog.py',encoding='utf-8').read())" 2>/dev/null; then
+    chk_ok "vdiclient.py / poweroff_watchdog.py 语法正常"
+else
+    chk_bad "源码语法或编码异常" "git -C ${APP_DIR} pull --ff-only 后重跑"
+fi
+
+# 4) remote-viewer(spice 客户端)
+if command -v remote-viewer >/dev/null 2>&1; then
+    chk_ok "remote-viewer 就绪: $(command -v remote-viewer)"
+else
+    chk_bad "缺 remote-viewer, 无法打开 SPICE 会话" "apt install -y virt-viewer"
+fi
+
+# 5) ini 完整性与权限
+INI_CHECK=$(python3 - "${CONFIG_FILE}" <<'PYEOF'
+import sys, json, configparser, os
+path = sys.argv[1]
+if not os.path.isfile(path):
+    print("FAIL|ini 不存在"); raise SystemExit
+mode = oct(os.stat(path).st_mode & 0o777)
+cp = configparser.ConfigParser(delimiters='=')
+try:
+    cp.read(path)
+except Exception as e:
+    print(f"FAIL|ini 无法解析: {e!r}"); raise SystemExit
+missing = []
+if 'General' not in cp: missing.append('[General]')
+if 'Hosts.PVE' not in cp:
+    missing.append('[Hosts.PVE]')
+else:
+    h = cp['Hosts.PVE']
+    try:
+        pool = json.loads(h['hostpool'])
+        if not pool: missing.append('hostpool 为空')
+    except Exception:
+        missing.append('hostpool 非合法 JSON')
+    for k in ('auth_backend', 'user', 'token_name', 'token_value', 'auto_vmid'):
+        if not str(h.get(k, '')).strip(): missing.append(k)
+if missing:
+    print("FAIL|ini 缺项: " + ", ".join(missing)); raise SystemExit
+# 只输出一行(优先级 FAIL > WARN > PASS), 否则 bash 侧解析会被多行打乱
+if mode != '0o600':
+    print(f"WARN|ini 完整但权限为 {mode}, 建议 600")
+else:
+    print("PASS|ini 完整 (hostpool/user/token/auto_vmid 齐全, 权限 600)")
+PYEOF
+) || true
+INI_ST=${INI_CHECK%%|*}; INI_MSG=${INI_CHECK#*|}
+case "${INI_ST}" in
+    PASS) chk_ok "${INI_MSG}" ;;
+    WARN) chk_warn "${INI_MSG}" "chmod 600 ${CONFIG_FILE}" ;;
+    *)    chk_bad "${INI_MSG}" "REGEN_INI=1 bash $0 重新生成, 或删 ${CONFIG_FILE} 后重跑" ;;
+esac
+
+# 6) PVE API / Token 权限 / VM 存在 / SPICE 已配置 (连不上的核心原因)
+if [ -n "${TOKEN_NAME:-}" ] && [ -n "${TOKEN_VALUE:-}" ]; then
+    API_OUT=$(python3 - "${PVE_IP}" "${PVE_PORT}" "${PVE_USER}" "${PVE_BACKEND}" \
+        "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" <<'PYEOF'
+import sys, json, ssl, urllib.request, urllib.error
+ip, port, user, backend, tname, tval, vmid = sys.argv[1:8]
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+auth = f"PVEAPIToken={user}@{backend}!{tname}={tval}"
+
+def api(path, post=False):
+    r = urllib.request.Request(f"https://{ip}:{port}{path}", headers={"Authorization": auth})
+    if post:
+        r.method = "POST"
+    return json.load(urllib.request.urlopen(r, context=ctx, timeout=12))["data"]
+
+try:
+    api("/api2/json/version")
+except urllib.error.HTTPError as e:
+    hint = {401: "Token 名/值或 user@realm 不匹配", 403: "权限不足: 创建 Token 时未取消『特权分离』"}.get(e.code, f"HTTP {e.code}")
+    print(f"FAIL|PVE API 拒绝: {hint}")
+    raise SystemExit
+except Exception as e:
+    print(f"FAIL|PVE API 不可达 {ip}:{port} ({type(e).__name__})")
+    raise SystemExit
+print("PASS|PVE API 可达, Token 认证通过")
+
+try:
+    nodes = [n["node"] for n in api("/api2/json/nodes")]
+except Exception as e:
+    print(f"FAIL|无法列出节点 ({type(e).__name__})")
+    raise SystemExit
+
+node = None
+for n in nodes:
+    try:
+        for vm in api(f"/api2/json/nodes/{n}/qemu"):
+            if vm.get("vmid") == int(vmid):
+                node = n
+                break
+    except Exception:
+        pass
+    if node:
+        break
+if not node:
+    print(f"FAIL|所有节点都找不到 VMID={vmid}")
+    raise SystemExit
+print(f"PASS|找到 VM {vmid} (节点 {node})")
+
+try:
+    st = api(f"/api2/json/nodes/{node}/qemu/{vmid}/status/current")
+    print(f"PASS|VM 状态可查 (status={st.get('status')}, name={st.get('name')})")
+except urllib.error.HTTPError as e:
+    print(f"FAIL|读取 VM 状态被拒 (HTTP {e.code}): Token 缺 VM.Audit")
+    raise SystemExit
+
+try:
+    sp = api(f"/api2/json/nodes/{node}/qemu/{vmid}/spiceproxy", post=True)
+    print(f"PASS|SPICE 配置可用 (proxy={sp.get('proxy', '') or '空'}, host={sp.get('host', '')})")
+except urllib.error.HTTPError as e:
+    hint = "VM 显示未设为 SPICE(qxl) 或 Token 缺 VM.Console" if e.code in (400, 500) else f"HTTP {e.code}"
+    print(f"FAIL|获取 SPICE 配置失败: {hint}")
+PYEOF
+) || true
+    while IFS='|' read -r _st _msg; do
+        [ -n "${_msg:-}" ] || continue
+        case "${_st}" in
+            PASS) chk_ok "${_msg}" ;;
+            *)    chk_bad "${_msg}" "检查 PVE Token 权限(VM.Audit/VM.Console/VM.PowerMgmt) 与 VM 显示类型 SPICE(qxl)" ;;
+        esac
+    done <<< "${API_OUT}"
+else
+    chk_warn "未配置 Token, 每次连接需手工登录 PVE" "在 ini 填 token_name/token_value 可无人值守"
+fi
+
+# 7) SPICE 代理改写(跨网段连接必需)
+PROXY_LINE=$(awk '/^\[SpiceProxyRedirect\]/{f=1;next} /^\[/{f=0} \
+    f && $0 !~ /^[[:space:]]*#/ && NF {print; exit}' "${CONFIG_FILE}") || true
+if [ -n "${PROXY_LINE}" ]; then
+    chk_ok "SPICE 代理改写已写入: ${PROXY_LINE}"
+else
+    chk_warn "未写入 [SpiceProxyRedirect] (同网段可直连; 跨网段会连不上)" \
+             "手工在 ini 增加: PVE返回的proxy地址 = ${PVE_IP}:3128"
+fi
+
+# 8) 开机链路: getty 自登录 + startx 入口
+if [ -f /etc/systemd/system/getty@tty1.service.d/autologin.conf ] \
+   && grep -q "autologin ${KIOSK_USER}" /etc/systemd/system/getty@tty1.service.d/autologin.conf; then
+    chk_ok "tty1 自登录已配置 (用户 ${KIOSK_USER})"
+else
+    chk_bad "tty1 自登录未配置, 开机停在登录提示" "重跑本脚本"
+fi
+if [ -x "${KIOSK_HOME}/.bash_profile" ] || [ -f "${KIOSK_HOME}/.bash_profile" ]; then
+    if grep -q 'exec startx' "${KIOSK_HOME}/.bash_profile"; then
+        chk_ok ".bash_profile 会在 tty1 自动 startx"
+    else
+        chk_bad ".bash_profile 未包含 startx" "重跑本脚本"
+    fi
+else
+    chk_bad ".bash_profile 缺失" "重跑本脚本"
+fi
+if [ -f "${KIOSK_HOME}/.xinitrc" ] && sh -n "${KIOSK_HOME}/.xinitrc" 2>/dev/null; then
+    chk_ok ".xinitrc 语法正常"
+else
+    chk_bad ".xinitrc 语法错误" "重跑本脚本"
+fi
+
+# 9) 桌面路线判定(有桌面 -> 走桌面; 无 -> 降级终端)
+# 注意: 不用 ls|wc 取数量 —— 无匹配时 ls 返回非零, 在 set -euo pipefail 下会中断整个自检
+XSESS=0
+for _xs in /usr/share/xsessions/*.desktop; do
+    if [ -e "${_xs}" ]; then XSESS=$((XSESS+1)); fi
+done
+if [ "${XSESS}" -gt 0 ]; then
+    chk_ok "检测到 ${XSESS} 个桌面会话, startx 将进入系统桌面"
+    grep -q 'exec /etc/X11/Xsession' "${KIOSK_HOME}/.xinitrc" \
+        && chk_ok ".xinitrc 会交给系统桌面会话" \
+        || chk_bad ".xinitrc 未指向系统桌面会话, 会顶掉桌面" "重跑本脚本"
+else
+    chk_warn "未检测到桌面会话, 将降级为图标层+终端" "如需桌面: apt install -y xfce4 或 dde"
+    for pkg in xterm pcmanfm; do
+        command -v "${pkg}" >/dev/null 2>&1 \
+            && chk_ok "降级模式依赖就绪: ${pkg}" \
+            || chk_bad "降级模式缺 ${pkg}" "apt install -y ${pkg}"
+    done
+fi
+
+# 10) 桌面图标
+if [ -f "${DESK_FILE}" ] && [ -x "${DESK_FILE}" ]; then
+    chk_ok "桌面图标可执行: ${DESK_FILE}"
+else
+    chk_bad "桌面图标缺失或无执行位: ${DESK_FILE}" "重跑本脚本"
+fi
+if [ -f "${ICON_FILE}" ] && grep -q '<svg' "${ICON_FILE}"; then
+    chk_ok "SVG 图标存在: ${ICON_FILE}"
+else
+    chk_bad "SVG 图标缺失" "重跑本脚本"
+fi
+if grep -qx 'Exec=/usr/local/bin/vdi' "${DESK_FILE}" 2>/dev/null && [ -x /usr/local/bin/vdi ]; then
+    chk_ok "图标 Exec 指向 /usr/local/bin/vdi (可执行)"
+else
+    chk_bad "图标 Exec 或 vdi 命令异常" "重跑本脚本"
+fi
+
+# 11) USB 直通前提
+if grep -q 'MODE="0666"' "${UDEV_RULE}" 2>/dev/null; then
+    chk_ok "USB udev 规则已生效 (0666)"
+else
+    chk_bad "USB udev 规则缺失" "重跑本脚本"
+fi
+
+# 12) 关机链路前提(sudoers + ssh)
+if visudo -c -q >/dev/null 2>&1 && grep -q poweroff /etc/sudoers.d/vdiclient-kiosk-poweroff 2>/dev/null; then
+    chk_ok "sudoers 仅放行 poweroff"
+else
+    chk_bad "sudoers 配置异常, 看门狗无法关机" "重跑本脚本"
+fi
+systemctl is-active --quiet ssh 2>/dev/null \
+    && chk_ok "ssh 服务运行中 (手工排查可用)" \
+    || chk_warn "ssh 未运行 (不影响连接, 仅影响远程排查)" "systemctl enable --now ssh"
+
+# 13) 客户机 guest agent(影响断开文件推送)
+if [ -n "${TOKEN_NAME:-}" ] && [ -n "${TOKEN_VALUE:-}" ]; then
+    AGENT_OK=$(python3 - "${PVE_IP}" "${PVE_PORT}" "${PVE_USER}" "${PVE_BACKEND}" \
+        "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" <<'PYEOF'
+import sys, json, ssl, urllib.request
+ip, port, user, backend, tname, tval, vmid = sys.argv[1:8]
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+auth = f"PVEAPIToken={user}@{backend}!{tname}={tval}"
+def api(p):
+    r = urllib.request.Request(f"https://{ip}:{port}{p}", headers={"Authorization": auth})
+    return json.load(urllib.request.urlopen(r, context=ctx, timeout=8))["data"]
+try:
+    for n in [x["node"] for x in api("/api2/json/nodes")]:
+        try:
+            if any(v.get("vmid") == int(vmid) for v in api(f"/api2/json/nodes/{n}/qemu")):
+                api(f"/api2/json/nodes/{n}/qemu/{vmid}/agent/get-osinfo")
+                print("YES"); break
+        except Exception:
+            pass
+except Exception:
+    pass
+PYEOF
+) || true
+    if [ "${AGENT_OK}" = "YES" ]; then
+        chk_ok "客户机 QEMU Guest Agent 通畅 (可推送断开文件)"
+    else
+        chk_warn "客户机 guest agent 不通: 断开文件改由连接时重推/手工拷贝" \
+                 "PVE 选项勾选 QEMU Guest Agent + VM 冷启动 + VM 内装 qemu-guest-agent"
+    fi
+fi
+
+# 汇总
+echo ""
+printf " 自检汇总/summary: ${C_G}PASS=%d${C_N}  ${C_Y}WARN=%d${C_N}  ${C_R}FAIL=%d${C_N}\n" \
+    "${CHK_PASS}" "${CHK_WARN}" "${CHK_FAIL}"
+if [ "${CHK_FAIL}" -gt 0 ]; then
+    die "自检 ${CHK_FAIL} 项失败, 按上面 fix 提示处理后重跑本脚本" \
+        "${CHK_FAIL} check(s) failed; apply the fix hints above and re-run"
+fi
+ok "自检通过: 部署完成即可连接 (WARN 项不阻塞)" \
+   "Self-check passed; WARN items do not block connecting"
+
 # ---------- 9. 完成提示 / final hints ----------
 echo ""
 echo "============================================================"
