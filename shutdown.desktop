@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=shutdown
+Name[en]=Click to Power Off
+Comment=断开 PVE 会话，瘦客户机读秒后自动关机（期间按 ESC 取消）
+Comment[en]=Drop the PVE session and power off the thin client after a countdown (ESC cancels)
+Exec=sh -c "touch /tmp/vdi-poweroff-request"
+Icon=system-shutdown
+Terminal=false
+Categories=System;
