@@ -103,6 +103,8 @@ SPICE 通道不经过客户机网卡，客户机无法直接断开连接，因�
 | 部署报 `qemu-guest-agent 不可用 (HTTP 500)` | PVE 未勾 Agent 开关，或客户机内服务未启动；勾选后**冷启动** VM |
 | `A dependency job for qemu-guest-agent.service failed` | `ls /dev/virtio-ports/` 缺 `org.qemu.guest_agent.0` → 冷启动 VM |
 | 客户机内 `ssh: connect to host ... port 22: timed out` | 已改用标记文件方案，不再需要客户机→瘦客户机 SSH；确认看门狗在运行 |
+| 打开 SPICE 后全屏卡死、键鼠无响应 | PVE 返回的代理常是**主机名**（如 `sdmu.edu.cn:3128`），校园网 DNS 解析不到就一直卡在连接。在 `[SpiceProxyRedirect]` 里映射到可达 IP（`sdmu.edu.cn:3128 = 172.30.1.13:3128`）；vdiclient 也会自动兜底并弹窗提示 |
+| `No QEMU guest agent configured` (500) | VM 选项未勾选 QEMU Guest Agent。勾选后**关机再启动**（reboot 无效），VM 内 `apt install qemu-guest-agent` 并 enable；否则断开文件推送与 `点我关机.sh` 都不可用 |
 | USB 插入无反应 | 设 `inidebug = True` 检查生成的 ini 是否含 usb 参数；确认 VM 勾了 usb3 |
 | startx 变体终端收不到键盘 | 无窗口管理器所致；装 `openbox` 并改 `.xinitrc` 为 `exec openbox-session` |
 
