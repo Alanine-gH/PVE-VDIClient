@@ -40,27 +40,27 @@ echo "------------------------------------------------------------"
 # ---------- 1. 磁盘 ----------
 AVAIL_MB=$(df -Pm "${APP_DIR}" 2>/dev/null | awk 'NR==2{print $4}') || true
 if [ -n "${AVAIL_MB}" ] && [ "${AVAIL_MB}" -ge 300 ] 2>/dev/null; then
-    ok "磁盘余量 ${AVAIL_MB}MB (>=300MB)"
+    ok "磁盘余量/disk free ${AVAIL_MB}MB (>=300MB)"
 else
-    bad "磁盘余量不足: ${AVAIL_MB:-未知}MB" "清理后重跑: df -h ${APP_DIR}"
+    bad "磁盘余量不足/low disk: ${AVAIL_MB:-?}MB" "清理后重跑/clean up then re-run: df -h ${APP_DIR}"
 fi
 
 # ---------- 2. venv 与依赖 ----------
 VENV_PY="${APP_DIR}/venv/bin/python"
 if "${VENV_PY}" -c 'import proxmoxer, requests, customtkinter' 2>/dev/null; then
-    ok "Python 依赖可导入 (proxmoxer/requests/customtkinter)"
+    ok "Python 依赖可导入/python deps importable (proxmoxer/requests/customtkinter)"
 else
-    bad "Python 依赖缺失或导入失败" "${VENV_PY} -m pip install -r ${APP_DIR}/requirements.txt"
+    bad "Python 依赖缺失/deps missing or import failed" "${VENV_PY} -m pip install -r ${APP_DIR}/requirements.txt"
 fi
 if "${VENV_PY}" -c "import ast;ast.parse(open('${APP_DIR}/vdiclient.py',encoding='utf-8').read());ast.parse(open('${APP_DIR}/poweroff_watchdog.py',encoding='utf-8').read())" 2>/dev/null; then
-    ok "vdiclient.py / poweroff_watchdog.py 语法正常"
+    ok "vdiclient.py / poweroff_watchdog.py 语法正常/syntax ok"
 else
-    bad "源码语法或编码异常" "git -C ${APP_DIR} pull --ff-only 后重跑"
+    bad "源码语法或编码异常/source syntax or encoding error" "git -C ${APP_DIR} pull --ff-only 后重跑/then re-run"
 fi
 if command -v remote-viewer >/dev/null 2>&1; then
-    ok "remote-viewer 就绪: $(command -v remote-viewer)"
+    ok "remote-viewer 就绪/ready: $(command -v remote-viewer)"
 else
-    bad "缺 remote-viewer, 无法打开 SPICE 会话" "apt install -y virt-viewer"
+    bad "缺 remote-viewer, 无法打开 SPICE/missing remote-viewer" "apt install -y virt-viewer"
 fi
 
 # ---------- 3. ini 完整性与权限 ----------
@@ -101,22 +101,22 @@ esac
 
 # 以运行用户身份验证可读 —— root 能读不代表 kiosk 能读(踩过: 属主 root + 600 -> No parsable sections)
 if su -s /bin/sh -c "test -r '${CONFIG}'" "${KUSER}" 2>/dev/null; then
-    ok "ini 对运行用户 ${KUSER} 可读"
+    ok "ini 对运行用户/readable by ${KUSER}: yes"
 else
-    bad "ini 对 ${KUSER} 不可读 -> vdiclient 会报 No parsable sections" \
+    bad "ini 对 ${KUSER} 不可读/not readable -> vdiclient reports No parsable sections" \
         "chown ${KUSER}:${KUSER} ${CONFIG} && chmod 600 ${CONFIG}"
 fi
 if [ -x "${VENV_PY}" ]; then
     if su -s /bin/sh -c "test -x '${VENV_PY}'" "${KUSER}" 2>/dev/null; then
-        ok "venv python 对 ${KUSER} 可执行"
+        ok "venv python 对/executable by ${KUSER}: yes"
     else
-        bad "venv python 对 ${KUSER} 不可执行" "chmod -R a+rX ${APP_DIR}/venv"
+        bad "venv python 对/not executable by ${KUSER}" "chmod -R a+rX ${APP_DIR}/venv"
     fi
 fi
 if su -s /bin/sh -c "test -x '${APP_DIR}'" "${KUSER}" 2>/dev/null; then
-    ok "应用目录对 ${KUSER} 可进入"
+    ok "应用目录对/enterable by ${KUSER}: yes"
 else
-    bad "应用目录 ${APP_DIR} 对 ${KUSER} 不可进入" "chmod 755 ${APP_DIR}"
+    bad "应用目录/app dir not enterable by ${KUSER}: ${APP_DIR}" "chmod 755 ${APP_DIR}"
 fi
 
 # ---------- 4. PVE API / 权限 / VM / SPICE ----------
@@ -137,8 +137,8 @@ PYEOF
 IFS='|' read -r PVE_IP PVE_PORT PVE_USER PVE_BACKEND TOKEN_NAME TOKEN_VALUE AUTO_VMID <<< "${PVE_LINE}"
 
 if [ -z "${PVE_LINE}" ]; then
-    bad "无法从 ini 解析 PVE 参数 (python3 不可用或 ini 结构异常)" \
-        "先确认: python3 -V; 再重跑部署脚本"
+    bad "无法从 ini 解析 PVE 参数/cannot parse PVE params (python3 or ini broken)" \
+        "先确认/check: python3 -V; 再重跑部署脚本/then re-run the deploy script"
 elif [ -n "${TOKEN_NAME:-}" ] && [ -n "${TOKEN_VALUE:-}" ]; then
     API_OUT=$(python3 - "${PVE_IP}" "${PVE_PORT}" "${PVE_USER}" "${PVE_BACKEND}" \
         "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" <<'PYEOF' 2>/dev/null
@@ -224,44 +224,44 @@ PYEOF
         esac
     done <<< "${API_OUT}"
 else
-    wn "未配置 Token, 每次连接需手工登录 PVE" "在 ini 填 token_name/token_value 可无人值守"
+    wn "未配置 Token/token not set: manual login each time" "在 ini 填 token_name/token_value 可无人值守/fill both for unattended"
 fi
 
 # ---------- 5. SPICE 代理 ----------
 PROXY_LINE=$(awk '/^\[SpiceProxyRedirect\]/{f=1;next} /^\[/{f=0} \
     f && $0 !~ /^[[:space:]]*#/ && NF {print; exit}' "${CONFIG}") || true
 if [ -n "${PROXY_LINE}" ]; then
-    ok "SPICE 代理改写已写入: ${PROXY_LINE}"
+    ok "SPICE 代理改写已写入/proxy rewrite present: ${PROXY_LINE}"
 else
-    wn "未写入 [SpiceProxyRedirect] (同网段可直连; 跨网段会连不上)" \
-       "手工在 ini 增加: PVE返回的proxy地址 = ${PVE_IP}:3128"
+    wn "未写入 [SpiceProxyRedirect]/not written (same subnet ok; cross-subnet fails)" \
+       "手工在 ini 增加/add manually: PVE proxy = ${PVE_IP}:3128"
 fi
 
 # ---------- 6. 应用目录文件属主(运行用户视角) ----------
 for _f in vdiclient.py poweroff_watchdog.py disconnect_key; do
     if [ -f "${APP_DIR}/${_f}" ]; then
         if su -s /bin/sh -c "test -r '${APP_DIR}/${_f}'" "${KUSER}" 2>/dev/null; then
-            ok "${_f} 对 ${KUSER} 可读"
+            ok "${_f} 可读/readable by ${KUSER}"
         else
-            bad "${_f} 对 ${KUSER} 不可读" "chown ${KUSER}:${KUSER} ${APP_DIR}/${_f}"
+            bad "${_f} 不可读/not readable by ${KUSER}" "chown ${KUSER}:${KUSER} ${APP_DIR}/${_f}"
         fi
     fi
 done
 
 # ---------- 7. USB 与关机链路 ----------
 if grep -q 'MODE="0666"' /etc/udev/rules.d/99-usb-redirect.rules 2>/dev/null; then
-    ok "USB udev 规则已生效 (0666)"
+    ok "USB udev 规则/rule in place (0666)"
 else
-    bad "USB udev 规则缺失" "重跑部署脚本"
+    bad "USB udev 规则缺失/rule missing" "重跑部署脚本/re-run deploy script"
 fi
 if visudo -c -q >/dev/null 2>&1; then
     if grep -q poweroff /etc/sudoers.d/vdiclient-kiosk-poweroff 2>/dev/null; then
-        ok "sudoers 仅放行 poweroff"
+        ok "sudoers 仅放行/allows only poweroff"
     else
-        bad "sudoers 未配置 poweroff (看门狗无法关机)" "重跑部署脚本"
+        bad "sudoers 未配置/not configured (watchdog cannot power off)" "重跑部署脚本/re-run deploy script"
     fi
 else
-    bad "sudoers 语法错误" "visudo -c 查看"
+    bad "sudoers 语法错误/syntax error" "visudo -c 查看/check"
 fi
 systemctl is-active --quiet ssh 2>/dev/null \
     && ok "ssh 服务运行中 (手工排查可用)" \
@@ -271,55 +271,55 @@ systemctl is-active --quiet ssh 2>/dev/null \
 # 先确认用户存在, 否则后面拼出的路径都是错的(/xinit.log 之类)
 KHOME=$(getent passwd "${KUSER}" 2>/dev/null | cut -d: -f6)
 if [ -z "${KHOME}" ] || [ ! -d "${KHOME}" ]; then
-    bad "用户 ${KUSER} 不存在或家目录缺失, 无法检查图形启动配置" \
-        "重跑部署脚本(会自动创建该用户), 或检查 --user 参数"
+    bad "用户 ${KUSER} 不存在/user missing or no home: cannot check graphical setup" \
+        "重跑部署脚本/re-run deploy (creates the user)"
     KHOME="/home/${KUSER}"
 fi
 
 if [ "${MODE}" = "lightdm" ]; then
     if grep -qs "autologin-user=${KUSER}" /etc/lightdm/lightdm.conf.d/*.conf; then
-        ok "lightdm 自动登录已配置 (${KUSER})"
+        ok "lightdm 自动登录/autologin configured (${KUSER})"
     else
-        bad "lightdm 未配置 ${KUSER} 自动登录, 开机停在登录框" "重跑 deploy_kiosk.sh"
+        bad "lightdm 未配置/autologin missing for ${KUSER}: boots to login box" "重跑 deploy_kiosk.sh/re-run"
     fi
     if id -nG "${KUSER}" 2>/dev/null | tr ' ' '\n' | grep -qx autologin; then
-        ok "用户已加入 autologin 组"
+        ok "用户已在 autologin 组/user in autologin group"
     else
-        wn "用户不在 autologin 组" "usermod -aG autologin ${KUSER}"
+        wn "用户不在 autologin 组/user not in autologin group" "usermod -aG autologin ${KUSER}"
     fi
     if [ -f /etc/X11/Xsession.d/95vdiclient-autostart ]; then
-        ok "Xsession.d 自启钩子存在"
+        ok "Xsession.d 自启钩子/hook present"
     else
-        bad "缺 Xsession.d 自启钩子, 登录后不会拉起 vdiclient" "重跑 deploy_kiosk.sh"
+        bad "缺 Xsession.d 钩子/hook missing: vdiclient never starts" "重跑 deploy_kiosk.sh/re-run"
     fi
     if systemctl is-enabled lightdm >/dev/null 2>&1; then
-        ok "lightdm 已 enable"
+        ok "lightdm 已 enable/enabled"
     else
-        bad "lightdm 未 enable, 开机无图形界面" "systemctl enable lightdm"
+        bad "lightdm 未 enable/not enabled: no graphical boot" "systemctl enable lightdm"
     fi
 else
     if grep -qs "autologin ${KUSER}" /etc/systemd/system/getty@tty1.service.d/*.conf; then
-        ok "tty1 自登录已配置 (${KUSER})"
+        ok "tty1 自登录/autologin configured (${KUSER})"
     else
-        bad "tty1 自登录未配置, 开机停在登录提示" "重跑 deploy_kiosk.sh (模式 startx)"
+        bad "tty1 自登录未配置/autologin missing: boots to login prompt" "重跑 deploy_kiosk.sh/re-run (startx mode)"
     fi
     KHOME=$(getent passwd "${KUSER}" 2>/dev/null | cut -d: -f6)
     if [ -n "${KHOME}" ] && grep -qE '(^|[[:space:]/])startx([[:space:]]|$)' "${KHOME}/.bash_profile" 2>/dev/null; then
-        ok ".bash_profile 会在 tty1 自动 startx"
+        ok ".bash_profile 会自动 startx/auto-startx on tty1"
     else
-        bad ".bash_profile 未包含 startx" "重跑 deploy_kiosk.sh (模式 startx)"
+        bad ".bash_profile 未包含 startx/no startx call" "重跑 deploy_kiosk.sh/re-run (startx mode)"
     fi
     if [ -n "${KHOME}" ] && [ -f "${KHOME}/.xinitrc" ] && sh -n "${KHOME}/.xinitrc" 2>/dev/null; then
-        ok ".xinitrc 语法正常"
+        ok ".xinitrc 语法/syntax ok"
     else
-        bad ".xinitrc 缺失或语法错误" "重跑 deploy_kiosk.sh (模式 startx)"
+        bad ".xinitrc 缺失或语法错误/missing or bad syntax" "重跑 deploy_kiosk.sh/re-run (startx mode)"
     fi
     XSESS=0
     for _xs in /usr/share/xsessions/*.desktop; do
         [ -e "${_xs}" ] && XSESS=$((XSESS+1))
     done
     if [ "${XSESS}" -gt 0 ]; then
-        ok "检测到 ${XSESS} 个桌面会话"
+        ok "检测到/detected ${XSESS} 个桌面会话/desktop sessions"
         for _xs in /usr/share/xsessions/*.desktop; do
             [ -e "${_xs}" ] || continue
             _n=$(sed -n 's/^Name=//p' "${_xs}" | head -n1)
@@ -327,46 +327,46 @@ else
             if [ "${_e}" = "default" ] || [ "${_e}" = "none" ]; then
                 _alt=$(readlink -f /etc/alternatives/x-session-manager 2>/dev/null)
                 if [ -n "${_alt}" ] && [ -x "${_alt}" ]; then
-                    ok "会话 ${_n:-default} 走 alternatives -> ${_alt}"
+                    ok "会话/session ${_n:-default} -> alternatives -> ${_alt}"
                 else
-                    wn "default 会话未设定 x-session-manager" ".xinitrc 会跳过并尝试其他会话"
+                    wn "default 会话未设定/session-manager not set" ".xinitrc 会跳过并尝试其他/skipped, tries others"
                 fi
             elif [ -n "${_e}" ] && command -v "${_e}" >/dev/null 2>&1; then
-                ok "会话可用: ${_n:-?} -> ${_e}"
+                ok "会话可用/session usable: ${_n:-?} -> ${_e}"
             else
-                wn "会话 ${_n:-?} 的启动程序缺失: ${_e:-未知}" "装回桌面包或删该 .desktop(会自动跳过)"
+                wn "会话/session ${_n:-?} 启动程序缺失/binary missing: ${_e:-?}" "装回桌面包或删该 .desktop/install pack or delete it"
             fi
         done
     else
-        wn "未检测到桌面会话, 将降级为图标层+终端" "如需桌面: apt install -y xfce4"
+        wn "未检测到桌面会话/no session: fallback to icons+terminal" "如需桌面/for a desktop: apt install -y xfce4"
     fi
     command -v xterm >/dev/null 2>&1 \
         && ok "兜底终端 xterm 就绪" \
         || bad "缺 xterm: 桌面起不来时无操作入口" "apt install -y xterm"
     if [ -n "${KHOME}" ] && grep -q 'fallback: wm + desktop icons + xterm' "${KHOME}/.xinitrc" 2>/dev/null; then
-        ok ".xinitrc 含降级链 (桌面失败落到图标层+终端)"
+        ok ".xinitrc 含降级链/fallback chain present"
     else
-        bad ".xinitrc 缺降级链, 桌面失败会黑屏" "重跑 deploy_kiosk.sh (模式 startx)"
+        bad ".xinitrc 缺降级链/no fallback: black screen if desktop fails" "重跑 deploy_kiosk.sh/re-run (startx mode)"
     fi
     if [ -f "${KHOME}/桌面/教学桌面.desktop" ] || [ -f "${KHOME}/Desktop/教学桌面.desktop" ]; then
-        ok "桌面图标已部署 (教学桌面.desktop)"
+        ok "桌面图标/desktop icon deployed (教学桌面.desktop)"
     else
-        bad "桌面图标缺失" "重跑 deploy_kiosk.sh (模式 startx)"
+        bad "桌面图标缺失/desktop icon missing" "重跑 deploy_kiosk.sh/re-run (startx mode)"
     fi
     if [ -f /usr/local/share/icons/teaching-desktop.svg ]; then
-        ok "SVG 图标存在"
+        ok "SVG 图标存在/icon present"
     else
-        bad "SVG 图标缺失" "重跑 deploy_kiosk.sh (模式 startx)"
+        bad "SVG 图标缺失/icon missing" "重跑 deploy_kiosk.sh/re-run (startx mode)"
     fi
     if [ -x /usr/local/bin/vdi ]; then
-        ok "vdi 命令可执行"
+        ok "vdi 命令/command executable"
     else
-        bad "vdi 命令缺失" "重跑 deploy_kiosk.sh (模式 startx)"
+        bad "vdi 命令缺失/command missing" "重跑 deploy_kiosk.sh/re-run (startx mode)"
     fi
     if [ -f "${KHOME}/xinit.log" ]; then
-        ok "图形会话日志已有记录: ${KHOME}/xinit.log"
+        ok "图形会话日志/session log: ${KHOME}/xinit.log"
     else
-        wn "尚无 ${KHOME}/xinit.log (重启后由 startx 生成)" "重启后: sudo cat ${KHOME}/xinit.log"
+        wn "尚无 ${KHOME}/xinit.log (created after first startx)" "重启后/after reboot: sudo cat ${KHOME}/xinit.log"
     fi
 fi
 
@@ -375,16 +375,16 @@ KHOME2=$(getent passwd "${KUSER}" 2>/dev/null | cut -d: -f6)
 if [ -n "${KHOME2}" ]; then
     _own=$(stat -c '%U' "${KHOME2}" 2>/dev/null || echo "?")
     if [ "${_own}" = "${KUSER}" ]; then
-        ok "家目录属主正确 (${KUSER})"
+        ok "家目录属主/home owner ok (${KUSER})"
     else
-        bad "家目录属主为 ${_own}, 桌面会起不来" "chown -R ${KUSER}:${KUSER} ${KHOME2}"
+        bad "家目录属主/home owned by ${_own}: desktop cannot start" "chown -R ${KUSER}:${KUSER} ${KHOME2}"
     fi
     if [ -d "${KHOME2}/.config" ]; then
         _cown=$(stat -c '%U' "${KHOME2}/.config" 2>/dev/null || echo "?")
         if [ "${_cown}" = "${KUSER}" ]; then
-            ok ".config 属主正确"
+            ok ".config 属主/owner ok"
         else
-            bad ".config 属主为 ${_cown}, 桌面会话初始化会失败" "chown -R ${KUSER}:${KUSER} ${KHOME2}/.config"
+            bad ".config 属主/owned by ${_cown}: session init fails" "chown -R ${KUSER}:${KUSER} ${KHOME2}/.config"
         fi
     fi
 fi
@@ -396,9 +396,9 @@ for _g in video audio render; do
     fi
 done
 if [ -z "${_gmiss}" ]; then
-    ok "硬件组已加入 (video/audio/render)"
+    ok "硬件组/groups ok (video/audio/render)"
 else
-    wn "未加入组:${_gmiss}" "usermod -aG video,audio,render ${KUSER} 后重启"
+    wn "未加入组/missing groups:${_gmiss}" "usermod -aG video,audio,render ${KUSER} 后重启/then reboot"
 fi
 
 # ---------- 汇总 ----------

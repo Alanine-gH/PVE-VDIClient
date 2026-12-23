@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=教学桌面
+Name[en]=Teaching Desktop
+Comment=点击连接 PVE 虚拟机 / Click to connect to the PVE VM
+Comment[en]=Click to connect to the PVE virtual machine
+Exec=/usr/local/bin/vdi
+Icon=/usr/local/share/icons/teaching-desktop.svg
+Terminal=false
+StartupNotify=true
+Categories=Education;Network;

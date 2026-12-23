@@ -15,6 +15,8 @@
 | `selfcheck.sh` | 部署后自检（两种模式共用），输出 PASS/WARN/FAIL 与修复命令 |
 | `poweroff_watchdog.py` | 瘦客户机看门狗：收到关机请求或会话断开 → 双语读秒 10 秒 → 关机（ESC 取消） |
 | `shutdown.desktop` | 拷到**客户机桌面**的一键关机启动器 |
+| `教学桌面.desktop` | 桌面启动器**源文件**（部署时拷到桌面目录） |
+| `teaching-desktop.svg` | 桌面图标**源文件**（部署时拷到 `/usr/local/share/icons`） |
 | `vdiclient.ini.template` | 配置模板（中文注释） |
 | `screenshots/` `vdiclient.png` `vdiicon.ico` | 截图与图标 |
 

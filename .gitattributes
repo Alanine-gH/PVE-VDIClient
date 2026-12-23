@@ -3,3 +3,4 @@
 *.ini text eol=lf
 *.template text eol=lf
 *.desktop text eol=lf
+*.svg text eol=lf

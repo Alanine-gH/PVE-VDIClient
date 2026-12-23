@@ -65,11 +65,11 @@ if [ -t 0 ]; then
             echo ""
             echo "=============================================="
             echo " 请选择部署模式 / choose deploy mode"
-            echo "  1) lightdm  自动登录 -> 直接进入虚拟机 (零交互)"
-            echo "  2) startx   进入桌面 -> 点[教学桌面]或敲 vdi 再进虚拟机 (可维护)"
+            echo "  1) lightdm  autologin -> straight into the VM (no interaction) / 自动登录直接进虚拟机"
+            echo "  2) startx   autologin to desktop -> click [Teaching Desktop] or type vdi / 进桌面再连"
             echo "=============================================="
     while :; do
-        read -r -p "$(echo -e "${C_B}?${C_N} 选择/select [1/2, 默认 2]: ")" _m
+        read -r -p "$(echo -e "${C_B}?${C_N} select 选择 [1/2, default 默认 2]: ")" _m
         case "${_m:-2}" in
             1|lightdm) MODE="lightdm"; break ;;
             2|startx)  MODE="startx";  break ;;
@@ -620,7 +620,7 @@ export PS1='\n[\u@\h] 输入 vdi 连接虚拟机 / type vdi to enter the VM\n\$ 
 echo ""
 echo "=================================================="
 echo "  PVE VDI 瘦客户机 / Thin Client"
-echo "  点击桌面图标 [教学桌面] -> 进入虚拟机"
+echo "  Click [Teaching Desktop] on the desktop / 点击桌面图标 进入虚拟机"
 echo "  Click the desktop icon [Teaching Desktop] -> enter the VM"
 echo "  或在本终端输入 vdi 回车 / or type vdi + Enter here"
 echo "=================================================="
@@ -676,26 +676,32 @@ DESK_FILE="${DESKTOP_DIR}/教学桌面.desktop"
 say "桌面目录/desktop dir: ${DESKTOP_DIR}" "Desktop icon target directory"
 
 # 纯矢量图标(莫兰迪低饱和): 显示器 + 板书行 + 播放三角
+# 图标以仓库文件为准(可直接改 teaching-desktop.svg), 仓库缺失时才用内置内容
+# icon comes from the repo file; built-in copy is only a fallback
+SVG_SRC="${APP_DIR}/teaching-desktop.svg"
+if [ -f "${SVG_SRC}" ]; then
+    cp -f "${SVG_SRC}" "${ICON_FILE}"
+    ok "图标已从仓库拷贝/copied from repo: ${SVG_SRC}" "icon copied from repo file"
+else
+    warn "仓库缺少 teaching-desktop.svg, 使用内置图标" "repo svg missing, using built-in"
 cat > "${ICON_FILE}" <<'SVGEOF'
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#5B6C6A"/>
-      <stop offset="1" stop-color="#3A4746"/>
-    </linearGradient>
-  </defs>
-  <rect x="3" y="3" width="122" height="122" rx="26" fill="url(#bg)"/>
+  <rect x="3" y="3" width="122" height="122" rx="26" fill="#5B6C6A"/>
   <rect x="17" y="25" width="94" height="61" rx="9" fill="#EDEAE3"/>
-  <rect x="17.5" y="25.5" width="93" height="60" rx="8.5" fill="none" stroke="#C3CCC7" stroke-width="1.5"/>
-  <rect x="28" y="37" width="50" height="5" rx="2.5" fill="#8E9C97"/>
-  <rect x="28" y="49" width="64" height="5" rx="2.5" fill="#AEB9B4"/>
-  <rect x="28" y="61" width="38" height="5" rx="2.5" fill="#AEB9B4"/>
   <path d="M76 48 L94 58 L76 68 Z" fill="#7FA88F"/>
-  <rect x="56" y="86" width="16" height="9" fill="#C3CCC7"/>
-  <rect x="40" y="95" width="48" height="8" rx="4" fill="#8E9C97"/>
 </svg>
 SVGEOF
+fi
 
+DESK_SRC="${APP_DIR}/教学桌面.desktop"
+if [ -f "${DESK_SRC}" ]; then
+    cp -f "${DESK_SRC}" "${DESK_FILE}"
+    # 强制指向实际安装路径(模板改过 Icon/Exec 也能对齐)
+    sed -i "s|^Icon=.*|Icon=${ICON_FILE}|" "${DESK_FILE}" 2>/dev/null || true
+    sed -i "s|^Exec=.*|Exec=/usr/local/bin/vdi|" "${DESK_FILE}" 2>/dev/null || true
+    ok "启动器已从仓库拷贝/launcher copied from repo" "launcher copied from repo file"
+else
+    warn "仓库缺少 教学桌面.desktop, 使用内置内容" "repo desktop file missing, using built-in"
 cat > "${DESK_FILE}" <<EOF
 [Desktop Entry]
 Type=Application
@@ -703,13 +709,13 @@ Version=1.0
 Name=教学桌面
 Name[en]=Teaching Desktop
 Comment=点击连接 PVE 虚拟机 / Click to connect to the PVE VM
-Comment[en]=Click to connect to the PVE virtual machine
 Exec=/usr/local/bin/vdi
 Icon=${ICON_FILE}
 Terminal=false
 StartupNotify=true
 Categories=Education;Network;
 EOF
+fi
 
 # Debian/GTK 桌面: 必须可执行 + 标记为可信, 否则双击只弹"不受信任的启动器"
 sed -i 's/\r$//' "${DESK_FILE}" 2>/dev/null || true   # 防 CRLF: XDG 解析不了 \r
@@ -735,6 +741,35 @@ done
 ok "桌面图标已生成: ${DESK_FILE} (+另一桌面目录副本)" \
    "Desktop launcher created (plus a copy in the alternate desktop dir)"
 
+# Xfce 默认不显示桌面图标(/desktop-icons/style=0), 写入 channel 配置让会话启动即显示
+# Xfce hides desktop icons by default; seed the channel so the launcher is visible
+XFCE_CFG="${KIOSK_HOME}/.config/xfce4/xfconf/xfce-perchannel-xml"
+if command -v xfconf-query >/dev/null 2>&1 || [ -d "${KIOSK_HOME}/.config/xfce4" ]; then
+    install -d "${XFCE_CFG}" 2>/dev/null || true
+    if [ ! -f "${XFCE_CFG}/xfce4-desktop.xml" ]; then
+        cat > "${XFCE_CFG}/xfce4-desktop.xml" <<'XFCEOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-desktop" version="1.0">
+  <property name="desktop-icons" type="empty">
+    <property name="style" type="int" value="2"/>
+    <property name="icon-size" type="uint" value="48"/>
+    <property name="file-icons" type="empty">
+      <property name="show-home" type="bool" value="false"/>
+      <property name="show-filesystem" type="bool" value="false"/>
+      <property name="show-removable" type="bool" value="false"/>
+      <property name="show-trash" type="bool" value="false"/>
+    </property>
+  </property>
+</channel>
+XFCEOF
+        chown -R "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.config/xfce4" 2>/dev/null || true
+        ok "Xfce 桌面图标已开启/style=2" "Xfce desktop icons enabled (style=2)"
+    else
+        say "Xfce 已有桌面配置, 保留不动(运行时由 xfconf-query 校正)" \
+            "existing xfce config kept; corrected at runtime by xfconf-query"
+    fi
+fi
+
 # 5) .xinitrc: 逐级尝试桌面, 全失败则降级为图标层+终端 —— 绝不留在黑屏+鼠标
 #    踩过的坑:
 #      a) exec /etc/X11/Xsession 会替换进程, Xsession 失败后进程即结束, 降级逻辑永远不执行
@@ -757,6 +792,23 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2
     eval "$(dbus-launch --sh-syntax)"
     echo "dbus: ${DBUS_SESSION_BUS_ADDRESS:-failed}"
 fi
+
+# Xfce 默认 /desktop-icons/style=0 不显示桌面图标: 会话起来后校正一次(带日志)
+# Xfce hides desktop icons by default; fix it once the session is up
+(
+    n=0
+    while [ $n -lt 15 ]; do
+        if command -v xfconf-query >/dev/null 2>&1 && xfconf-query -c xfce4-desktop -l >/dev/null 2>&1; then
+            xfconf-query -c xfce4-desktop -p /desktop-icons/style -n -t int -s 2 2>/dev/null \
+                || xfconf-query -c xfce4-desktop -p /desktop-icons/style -s 2 2>/dev/null || true
+            xfconf-query -c xfce4-desktop -p /desktop-icons/icon-size -n -t uint -s 48 2>/dev/null || true
+            echo "xfce desktop icons: style=2 applied"
+            break
+        fi
+        n=$((n+1))
+        sleep 1
+    done
+) >>"$LOG" 2>&1 &
 
 # 1) Debian 标准会话(Ysession 只在前台跑, 返回即失败, 继续往下走)
 if [ -x /etc/X11/Xsession ]; then
@@ -1005,29 +1057,29 @@ echo " 1. 手动测试/test:"
 echo "    ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}"
 echo " 2. 重启生效/reboot:"
 if [ "${MODE}" = "lightdm" ]; then
-echo "    sudo reboot   (lightdm 自动登录, 重启后直接进入虚拟机)"
+echo "    sudo reboot   (lightdm autologin, straight into the VM) / lightdm 自动登录直接进虚拟机"
 echo "    After reboot: autologin then straight into the VM"
 else
-echo "    sudo reboot   (无 lightdm, tty1 自登录后进 startx 桌面)"
-echo "    重启后双击桌面图标 [教学桌面] 即连接虚拟机"
+echo "    sudo reboot   (no lightdm: tty1 autologin then startx desktop) / 无 lightdm 进 startx 桌面"
+echo "    After reboot double-click [Teaching Desktop] to connect / 重启后双击桌面图标连接虚拟机"
 echo "    After reboot: double-click the [Teaching Desktop] icon"
 echo "    图标/icon: ${DESK_FILE}"
-echo "    无桌面环境时降级为终端, 输入 vdi (fallback: type vdi)"
+echo "    No desktop: fallback to a terminal, type vdi / 无桌面时降级为终端输入 vdi"
 fi
 echo " 3. USB 插入即用前提/PnP USB prerequisite (PVE 网页):"
-echo "    VM 硬件 -> 添加 -> USB 设备 -> 勾选 usb3"
+echo "    VM Hardware -> Add -> USB Device -> tick usb3 / VM 硬件->添加->USB 设备->勾选 usb3"
 echo " 4. Windows 断开设置/windows disconnect setup:"
-echo "    拷 disconnect_key + disconnect.bat 到 Windows 用户目录, 双击=断开会话+关机"
+echo "    copy disconnect_key + disconnect.bat to the Windows user profile, double-click / 拷到 Windows 用户目录双击"
 echo "    ${KSSH_DIR}/windows-disconnect-setup.txt"
 echo " 5. Linux/deepin 客户机 VM 注意事项/deepin VM notes:"
-echo "    VM 硬件显示器须为 SPICE(qxl); VM 内安装 guest agent:"
+echo "    VM display must be SPICE(qxl); install guest agent inside the VM / VM 显示器须 SPICE(qxl) 并装 agent"
 echo "      sudo apt install qemu-guest-agent spice-vdagent && 重启/reboot"
-echo "    桌面脚本 点我关机.sh 每次连接自动重推(自还原 VM 无需保存基线)"
-echo "    桌面双击 点我关机.sh = 瘦客户机弹出双语读秒(10秒)后自动关机, 按 ESC 取消"
-echo "    另: remote-viewer 退出(kiosk 断开)也会触发同一读秒关机"
+echo "    点我关机.sh is re-pushed on every connect (no baseline needed) / 每次连接自动重推, 无需存基线"
+echo "    double-click 点我关机.sh: bilingual 10s countdown, ESC cancels / 双击后读秒10秒, ESC 取消"
+echo "    Note: remote-viewer exit (kiosk link down) also starts the countdown / 会话断开同样触发读秒"
 echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
 echo " 7. 图形会话日志/graphical session log (黑屏先看这个):"
 echo "    sudo cat ${KIOSK_HOME}/xinit.log   (root 下不要用 ~/xinit.log)"
-echo "    切到字符终端: Ctrl+Alt+F3 -> 登录 ${KIOSK_USER} -> 看日志; 强制退出 X: pkill Xorg"
+echo "    Switch to a text console: Ctrl+Alt+F3 -> login ${KIOSK_USER} -> read log; kill X: pkill Xorg"
 echo "============================================================"
