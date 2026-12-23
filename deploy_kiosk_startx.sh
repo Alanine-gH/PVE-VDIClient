@@ -480,6 +480,26 @@ fi
 KIOSK_HOME="$(getent passwd "${KIOSK_USER}" | cut -d: -f6)"
 [ -n "${KIOSK_HOME}" ] && [ -d "${KIOSK_HOME}" ] || die "用户创建失败" "user create failed"
 
+# ini 属主必须是运行 vdiclient 的用户: 只 chmod 600 而属主为 root 时, kiosk 读不到文件,
+# configparser 静默跳过 -> vdiclient 弹 "No parsable sections"(实测踩过)
+chmod 755 "${APP_DIR}" 2>/dev/null || true   # 目录不可进入 kiosk 也读不到里面的文件
+if [ -f "${CONFIG_FILE}" ]; then
+    chown "${KIOSK_USER}:${KIOSK_USER}" "${CONFIG_FILE}" 2>/dev/null || true
+    chmod 600 "${CONFIG_FILE}" 2>/dev/null || true
+fi
+# 运行所需文件对 kiosk 可读(私钥必须 600, ssh 才接受; 其余 640)
+if [ -f "${APP_DIR}/disconnect_key" ]; then
+    chown "${KIOSK_USER}:${KIOSK_USER}" "${APP_DIR}/disconnect_key" 2>/dev/null || true
+    chmod 600 "${APP_DIR}/disconnect_key" 2>/dev/null || true
+fi
+for _f in "${APP_DIR}/disconnect_key.pub" "${APP_DIR}/poweroff_watchdog.py" \
+          "${APP_DIR}/vdiclient.py" "${APP_DIR}/vdiclient.ini.template"; do
+    if [ -f "${_f}" ]; then
+        chown "${KIOSK_USER}:${KIOSK_USER}" "${_f}" 2>/dev/null || true
+        chmod 640 "${_f}" 2>/dev/null || true
+    fi
+done
+
 # 硬件组: 桌面环境(DDE/xfce/浏览视频等)需要这些组才能渲染与访问设备
 for _g in video audio render input netdev; do
     if getent group "${_g}" >/dev/null 2>&1; then
@@ -988,6 +1008,22 @@ case "${INI_ST}" in
     WARN) chk_warn "${INI_MSG}" "chmod 600 ${CONFIG_FILE}" ;;
     *)    chk_bad "${INI_MSG}" "REGEN_INI=1 bash $0 重新生成, 或删 ${CONFIG_FILE} 后重跑" ;;
 esac
+# 以运行用户身份再验一次: root 视角能读不代表 kiosk 能读
+# (曾经 chmod 600 + 属主 root, root 自检 PASS, 但 kiosk 起来就报 No parsable sections)
+if su -s /bin/sh -c "test -r '${CONFIG_FILE}'" "${KIOSK_USER}" 2>/dev/null; then
+    chk_ok "ini 对运行用户 ${KIOSK_USER} 可读"
+else
+    chk_bad "ini 对 ${KIOSK_USER} 不可读 -> vdiclient 会报 No parsable sections" \
+            "chown ${KIOSK_USER}:${KIOSK_USER} ${CONFIG_FILE} && chmod 600 ${CONFIG_FILE}"
+fi
+if [ -x "${VENV_PY}" ]; then
+    if su -s /bin/sh -c "test -x '${VENV_PY}'" "${KIOSK_USER}" 2>/dev/null; then
+        chk_ok "venv python 对 ${KIOSK_USER} 可执行"
+    else
+        chk_bad "venv python 对 ${KIOSK_USER} 不可执行" \
+                "chmod -R a+rX ${APP_DIR}/venv"
+    fi
+fi
 
 # 6) PVE API / Token 权限 / VM 存在 / SPICE 已配置 (连不上的核心原因)
 if [ -n "${TOKEN_NAME:-}" ] && [ -n "${TOKEN_VALUE:-}" ]; then

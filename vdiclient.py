@@ -86,6 +86,10 @@ def loadconfig(config_location = None, config_type='file', config_username = Non
 		try:
 			config.read(config_location, encoding='utf-8-sig') # utf-8-sig strips Windows BOM from ini saved in Notepad
 			if len(config.sections()) < 1:
+				# 文件存在但当前用户读不到时 configparser 会静默跳过, 直接报 No parsable sections 会误导排查
+				if os.path.isfile(config_location) and not os.access(config_location, os.R_OK):
+					raise ValueError(f'{config_location} exists but is not readable by the current user '
+											 f'(check ownership/permissions: chown <user> and chmod 600)')
 				raise ValueError(f'No parsable sections in {config_location}')
 		except Exception as e:
 			win_popup_button(f'Unable to read configuration file:\n{e!r}', 'OK')
