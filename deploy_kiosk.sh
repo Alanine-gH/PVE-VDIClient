@@ -1,6 +1,12 @@
 #!/bin/bash
 # =============================================================
-# deploy_kiosk.sh — PVE-VDIClient one-shot deploy (Debian 13 thin client; guest VM: Windows / Linux(deepin))
+# deploy_kiosk.sh — PVE-VDIClient 一键部署 (Debian 13 瘦客户机; 客户机 VM: Windows / Linux deepin)
+# 两种部署模式 / two modes (--mode=lightdm|startx; 不带参数则交互选择):
+#   lightdm  自动登录后直接进入虚拟机 (零交互, 适合公共机)
+#   startx   自登录到桌面, 点[教学桌面]图标或敲 vdi 再进虚拟机 (可维护, 便于排错)
+#   lightdm: autologin then straight into the VM.
+#   startx:  autologin to the desktop, click [Teaching Desktop] or type vdi.
+# =============================================================
 # 用法/Usage (thin client):
 #   sudo apt install -y git
 #   git clone https://github.com/Alanine-gH/PVE-VDIClient.git
@@ -8,7 +14,7 @@
 # 交互 6 项 / 6 interactive inputs, 其余全自动 / everything else automated
 # 免交互 / unattended:
 #   PVE_IP=... PVE_PORT=8006 PVE_USER=root TOKEN_NAME=vdi \
-#   TOKEN_VALUE=xxx AUTO_VMID=100 sudo bash deploy_kiosk.sh
+#   TOKEN_VALUE=xxx AUTO_VMID=100 sudo bash deploy_kiosk.sh --mode=lightdm
 # 幂等 / idempotent, 可重复运行 / safe to re-run
 # =============================================================
 set -euo pipefail
@@ -48,6 +54,43 @@ else
     fi
 fi
 
+# ---------- 1.5 部署模式 / deploy mode ----------
+# lightdm = 自动登录后直接进入虚拟机(零交互, 适合公共机)
+# startx  = 自登录到桌面, 双击[教学桌面]图标或敲 vdi 再进虚拟机(可维护)
+MODE="${MODE:-}"
+if [ -z "${MODE}" ]; then
+    for _a in "$@"; do
+        case "${_a}" in
+            --mode=*) MODE="${_a#*=}" ;;
+        esac
+    done
+fi
+case "${MODE}" in
+    lightdm|startx) ;;
+    *)
+        if [ -t 0 ]; then
+            echo ""
+            echo "=============================================="
+            echo " 请选择部署模式 / choose deploy mode"
+            echo "  1) lightdm  自动登录 -> 直接进入虚拟机 (零交互)"
+            echo "  2) startx   进入桌面 -> 点[教学桌面]或敲 vdi 再进虚拟机 (可维护)"
+            echo "=============================================="
+            while :; do
+                read -r -p "$(echo -e "${C_B}?${C_N} 选择/select [1/2, 默认 2]: ")" _m
+                case "${_m:-2}" in
+                    1|lightdm) MODE="lightdm"; break ;;
+                    2|startx)  MODE="startx";  break ;;
+                    *) warn "请输入 1 或 2" "enter 1 or 2" ;;
+                esac
+            done
+        else
+            MODE="startx"
+            warn "非交互运行, 默认 startx 模式 (可用 --mode=lightdm 指定)" \
+                 "non-interactive: defaulting to startx (use --mode=lightdm)"
+        fi
+        ;;
+esac
+say "部署模式/deploy mode: ${MODE}" "Deploy mode: ${MODE}"
 # ---------- 2. 输入(已有配置自动读取 / re-run reads existing ini) ----------
 ask() { # ask 变量 提示(双语) 默认 是否必填
     local __var="$1" __msg="$2" __def="${3:-}" __req="${4:-y}" __in=""
@@ -120,9 +163,14 @@ fi
 say "安装系统依赖..." "Installing system dependencies..."
 export DEBIAN_FRONTEND=noninteractive
 apt update -qq
-apt install -y -qq git python3 python3-venv python3-pip python3-tk \
-    virt-viewer lightdm lightdm-gtk-greeter xserver-xorg x11-xserver-utils \
-    openbox curl openssh-server \
+BASE_PKGS="git python3 python3-venv python3-pip python3-tk virt-viewer xserver-xorg x11-xserver-utils curl openssh-server"
+if [ "${MODE}" = "lightdm" ]; then
+    MODE_PKGS="lightdm lightdm-gtk-greeter openbox"
+else
+    MODE_PKGS="xinit xterm pcmanfm librsvg2-common dbus-x11"
+fi
+say "模式/mode=${MODE} 追加包/extra: ${MODE_PKGS}" "Mode ${MODE}, extra: ${MODE_PKGS}"
+apt install -y -qq ${BASE_PKGS} ${MODE_PKGS} \
     || die "apt 安装失败" "apt install failed"
 ok "系统依赖完成" "System dependencies done"
 
@@ -175,7 +223,7 @@ case "${NET_RES%%|*}" in
             "排查: 1) ping ${PVE_IP}  2) ip a 看是否同网段  3) PVE 防火墙放行 8006  4) IP/端口是否填错  5) curl -k https://${PVE_IP}:${PVE_PORT}" ;;
     TLS)
         die "TCP 通但 TLS 握手失败: ${NET_RES#*|}" \
-            "依次排查: 1) 重试一次(偶发)  2) systemctl status pveproxy (PVE 上)  3) MTU 过大(PPPoE/VPN 常见, 试把网卡 MTU 降到 1400)  4) 中间设备拦截 8006" ;;
+            "依次排查: 1) 重试一次(偶发)  2) systemctl status pveproxy (PVE 上)  3) MTU 过大(PPPoE/VPN 常见, 试 ip link set dev <网卡> mtu 1400)  4) 中间设备拦截 443/8006" ;;
     *)
         die "无法预检 PVE 连通性 (python3 不可用?)" \
             "手动测试: curl -k https://${PVE_IP}:${PVE_PORT}" ;;
@@ -376,7 +424,7 @@ def req(path, post=False):
             print("ERR|HTTP 403 权限不足: Token 特权分离未取消, 或未授权 VM.Audit/VM.Console"); raise SystemExit
         print(f"ERR|PVE API 错误 {e.code}: {e.reason}"); raise SystemExit
 
-# 捕获 URLError/超时, 不把 traceback 甩到屏幕
+# 关键: 捕获 URLError/超时, 不把 traceback 甩到屏幕上(截图里的噪音来源)
 try:
     node = req("/api2/json/nodes")[0]["node"]
     d = req(f"/api2/json/nodes/{node}/qemu/{vmid}/spiceproxy", post=True)
@@ -399,7 +447,7 @@ PYEOF
              "PVE API probe failed, auto rewrite skipped"
     elif [ "${PROBE_INFO%%|*}" = "ERR" ]; then
         warn "SPICE Proxy 未写入: ${PROBE_INFO#*|}" \
-             "SPICE proxy not written; fix the above and re-run"
+             "SPICE proxy not written; fix the above and re-run (connection may fail across subnets)"
     else
         IFS='|' read -r NODE SPICE_PROXY VV_HOST VV_PORT VV_TLSPORT <<< "${PROBE_INFO}"
         say "节点/node=${NODE} host=${VV_HOST} port=${VV_PORT} tls-port=${VV_TLSPORT} proxy=${SPICE_PROXY}"
@@ -493,6 +541,27 @@ for _f in "${APP_DIR}/disconnect_key.pub" "${APP_DIR}/poweroff_watchdog.py" \
     fi
 done
 
+# 硬件组: 桌面环境(DDE/xfce/浏览视频等)需要这些组才能渲染与访问设备
+for _g in video audio render input netdev; do
+    if getent group "${_g}" >/dev/null 2>&1; then
+        usermod -aG "${_g}" "${KIOSK_USER}" 2>/dev/null || true
+    fi
+done
+# 家目录与 .config 属主: root 拥有的 .config 会让桌面会话初始化失败(黑屏的常见原因)
+chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}" 2>/dev/null || true
+install -d -o "${KIOSK_USER}" -g "${KIOSK_USER}" "${KIOSK_HOME}/.config" 2>/dev/null \
+    || install -d "${KIOSK_HOME}/.config"
+chown -R "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.config" 2>/dev/null || true
+
+if [ "${MODE}" = "lightdm" ]; then
+# ========== 模式 A: lightdm 自动登录 -> 直接进虚拟机 ==========
+say "配置 lightdm 自动登录..." "Configuring lightdm autologin..."
+# 关掉 startx 模式的 tty1 自登录, 避免两套机制抢 X
+systemctl disable getty@tty1 2>/dev/null || true
+rm -f /etc/systemd/system/getty@tty1.service.d/autologin.conf 2>/dev/null || true
+systemctl daemon-reload 2>/dev/null || true
+systemctl set-default graphical.target 2>/dev/null || true
+
 mkdir -p /etc/lightdm/lightdm.conf.d
 cat > /etc/lightdm/lightdm.conf.d/50-autologin.conf <<EOF
 [Seat:*]
@@ -503,9 +572,10 @@ autologin-session=openbox
 EOF
 groupadd -f autologin 2>/dev/null || true
 usermod -aG autologin "${KIOSK_USER}"
-rm -f "${KIOSK_HOME}/.config/autostart/vdiclient-kiosk.desktop" 2>/dev/null || true
+
+# 会话起来后拉起 vdiclient(自动连 auto_vmid) + 看门狗
 cat > /etc/X11/Xsession.d/95vdiclient-autostart <<EOF
-# PVE-VDIClient kiosk autostart (deploy_kiosk.sh)
+# PVE-VDIClient kiosk autostart (lightdm mode)
 if [ -x "${VENV_PY}" ] && ! pgrep -f 'vdiclient\\.py' >/dev/null 2>&1; then
     (${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE} \\
         >> ${KIOSK_HOME}/vdiclient.log 2>&1) &
@@ -516,14 +586,268 @@ if [ -x "${VENV_PY}" ] && ! pgrep -f 'poweroff_watchdog\\.py' >/dev/null 2>&1; t
 fi
 EOF
 chmod 644 /etc/X11/Xsession.d/95vdiclient-autostart
+
+# 直接进 VM 的 .xinitrc(覆盖 startx 模式的降级链)
 cat > "${KIOSK_HOME}/.xinitrc" <<EOF
 #!/bin/sh
 exec ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}
 EOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
 chmod +x "${KIOSK_HOME}/.xinitrc"
-ok "开机自启完成 (openbox + Xsession.d, 用户/user: ${KIOSK_USER})" \
-   "Boot autostart configured"
+sed -i 's/\r$//' "${KIOSK_HOME}/.xinitrc" 2>/dev/null || true
+
+# lightdm+openbox 下没有桌面图标层, 清掉 startx 模式留下的图标避免误解
+rm -f "${KIOSK_HOME}/桌面/教学桌面.desktop" "${KIOSK_HOME}/Desktop/教学桌面.desktop" 2>/dev/null || true
+systemctl enable lightdm 2>/dev/null || true
+ok "开机自启完成 (lightdm 自动登录 + 直接进 VM, 用户/user: ${KIOSK_USER})" \
+   "Boot autostart done (lightdm autologin, straight into the VM)"
+
+else
+# ========== 模式 B: getty 自登录 -> startx 桌面 -> 图标/vdi 进虚拟机 ==========
+# STARTX 变体: 不用 lightdm(部分瘦客户机有问题), getty 在 tty1 自动登录 -> startx
+# -> 停在终端, 手动输入 vdi 才连虚拟机 / stops at a shell; type `vdi` to enter the VM
+say "清理旧 lightdm 自启(如有)..." "Removing previous lightdm autostart (if any)..."
+systemctl disable lightdm 2>/dev/null || true
+systemctl set-default multi-user.target 2>/dev/null || true
+rm -f /etc/lightdm/lightdm.conf.d/50-autologin.conf 2>/dev/null || true
+rm -f /etc/X11/Xsession.d/95vdiclient-autostart 2>/dev/null || true
+rm -f "${KIOSK_HOME}/.config/autostart/vdiclient-kiosk.desktop" 2>/dev/null || true
+
+# 1) getty@tty1 自登录(跳过输密码) / getty autologin on tty1, no password prompt
+install -d /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<EOF
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin ${KIOSK_USER} --noclear %I \$TERM
+EOF
+systemctl daemon-reload
+systemctl enable getty@tty1 2>/dev/null || true
+
+# 2) tty1 登录后自动 startx / start X automatically after tty1 login
+cat > "${KIOSK_HOME}/.bash_profile" <<EOF
+# PVE-VDIClient kiosk (deploy_kiosk_startx.sh)
+# 仅 tty1 且无 DISPLAY 时进 X; startx 退出后 sleep 3 再交给 getty 重新拉起,
+# 避免 startx 立即失败导致疯狂闪屏(不用 exec, 让控制权回到外壳)
+if [ -z "\$DISPLAY" ] && [ "\$(tty 2>/dev/null)" = "/dev/tty1" ] \\
+   && command -v startx >/dev/null 2>&1; then
+    # 清理上次异常退出残留的 X 锁, 否则报 "Server is already active for display 0"
+    [ -w /tmp ] && rm -f /tmp/.X0-lock 2>/dev/null
+    [ -f "\$HOME/.Xauthority" ] && chmod 600 "\$HOME/.Xauthority" 2>/dev/null
+    startx
+    sleep 3
+fi
+EOF
+chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.bash_profile"
+
+# 3) 终端欢迎提示 + 输入 vdi 连接 / shell banner, type vdi to connect
+cat > "${KIOSK_HOME}/.vdi-shellrc" <<'SHELLRC'
+# PVE-VDIClient kiosk shell (deploy_kiosk_startx.sh)
+export PS1='\n[\u@\h] 输入 vdi 连接虚拟机 / type vdi to enter the VM\n\$ '
+echo ""
+echo "=================================================="
+echo "  PVE VDI 瘦客户机 / Thin Client"
+echo "  点击桌面图标 [教学桌面] -> 进入虚拟机"
+echo "  Click the desktop icon [Teaching Desktop] -> enter the VM"
+echo "  或在本终端输入 vdi 回车 / or type vdi + Enter here"
+echo "=================================================="
+echo ""
+SHELLRC
+chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.vdi-shellrc"
+
+# 4) vdi 命令: 拉起看门狗 + vdiclient, 退出后回到终端 / vdi wrapper command
+cat > /usr/local/bin/vdi <<EOF
+#!/bin/bash
+# PVE-VDIClient: enter the VM (watchdog runs only while the session is active)
+VENV_PY="${VENV_PY}"
+APP_DIR="${APP_DIR}"
+CFG="${CONFIG_FILE}"
+[ -x "\$VENV_PY" ] || { echo "venv 缺失/venv missing: \$VENV_PY" >&2; exit 1; }
+WD_PID=""
+if ! pgrep -f 'poweroff_watchdog\\.py' >/dev/null 2>&1; then
+    "\$VENV_PY" "\$APP_DIR/poweroff_watchdog.py" --config_location "\$CFG" \\
+        >> "\$HOME/watchdog.log" 2>&1 &
+    WD_PID=\$!
+fi
+"\$VENV_PY" "\$APP_DIR/vdiclient.py" --config_location "\$CFG"
+RC=\$?
+# vdiclient 退出后停掉看门狗, 避免"viewer 退出即关机"误触发
+[ -n "\$WD_PID" ] && kill "\$WD_PID" 2>/dev/null
+echo ""
+echo "会话已结束/session ended (exit \$RC). 再次输入 vdi 重连 / type vdi again to retry."
+exit \$RC
+EOF
+chmod 755 /usr/local/bin/vdi
+
+# 4.5) 桌面图标: SVG 图标 + 教学桌面.desktop（点击即连虚拟机）
+#     Debian 桌面点击要素: LF 行尾、.desktop 可执行、属主为桌面用户、gio 信任标记
+#     桌面目录随 locale 不同(~/桌面 或 ~/Desktop), 逐个探测
+ICON_DIR="/usr/local/share/icons"
+ICON_FILE="${ICON_DIR}/teaching-desktop.svg"
+install -d "${ICON_DIR}"
+DESKTOP_DIR=""
+for d in "${KIOSK_HOME}/桌面" "${KIOSK_HOME}/Desktop" "${KIOSK_HOME}/desktop"; do
+    if [ -d "$d" ]; then DESKTOP_DIR="$d"; break; fi
+done
+if [ -z "${DESKTOP_DIR}" ]; then
+    # 无既有桌面目录: 优先中文名(与 DDE 一致), 并写 user-dirs 让桌面壳认它
+    DESKTOP_DIR="${KIOSK_HOME}/桌面"
+    install -d "${DESKTOP_DIR}"
+    install -d "${KIOSK_HOME}/.config"
+    if ! grep -q '^XDG_DESKTOP_DIR=' "${KIOSK_HOME}/.config/user-dirs.dirs" 2>/dev/null; then
+        echo 'XDG_DESKTOP_DIR="$HOME/桌面"' >> "${KIOSK_HOME}/.config/user-dirs.dirs"
+        chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.config/user-dirs.dirs" 2>/dev/null || true
+    fi
+fi
+DESK_FILE="${DESKTOP_DIR}/教学桌面.desktop"
+say "桌面目录/desktop dir: ${DESKTOP_DIR}" "Desktop icon target directory"
+
+# 纯矢量图标(莫兰迪低饱和): 显示器 + 板书行 + 播放三角
+cat > "${ICON_FILE}" <<'SVGEOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5B6C6A"/>
+      <stop offset="1" stop-color="#3A4746"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="26" fill="url(#bg)"/>
+  <rect x="17" y="25" width="94" height="61" rx="9" fill="#EDEAE3"/>
+  <rect x="17.5" y="25.5" width="93" height="60" rx="8.5" fill="none" stroke="#C3CCC7" stroke-width="1.5"/>
+  <rect x="28" y="37" width="50" height="5" rx="2.5" fill="#8E9C97"/>
+  <rect x="28" y="49" width="64" height="5" rx="2.5" fill="#AEB9B4"/>
+  <rect x="28" y="61" width="38" height="5" rx="2.5" fill="#AEB9B4"/>
+  <path d="M76 48 L94 58 L76 68 Z" fill="#7FA88F"/>
+  <rect x="56" y="86" width="16" height="9" fill="#C3CCC7"/>
+  <rect x="40" y="95" width="48" height="8" rx="4" fill="#8E9C97"/>
+</svg>
+SVGEOF
+
+cat > "${DESK_FILE}" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=教学桌面
+Name[en]=Teaching Desktop
+Comment=点击连接 PVE 虚拟机 / Click to connect to the PVE VM
+Comment[en]=Click to connect to the PVE virtual machine
+Exec=/usr/local/bin/vdi
+Icon=${ICON_FILE}
+Terminal=false
+StartupNotify=true
+Categories=Education;Network;
+EOF
+
+# Debian/GTK 桌面: 必须可执行 + 标记为可信, 否则双击只弹"不受信任的启动器"
+sed -i 's/\r$//' "${DESK_FILE}" 2>/dev/null || true   # 防 CRLF: XDG 解析不了 \r
+chmod 755 "${DESK_FILE}"
+chown "${KIOSK_USER}:${KIOSK_USER}" "${DESK_FILE}" 2>/dev/null || true
+chown -R "${KIOSK_USER}:${KIOSK_USER}" "${DESKTOP_DIR}" 2>/dev/null || true
+if command -v gio >/dev/null 2>&1; then
+    su - "${KIOSK_USER}" -c "gio set '${DESK_FILE}' metadata::trusted true" 2>/dev/null \
+        || gio set "${DESK_FILE}" metadata::trusted true 2>/dev/null \
+        || say "GNOME 系桌面首次双击若提示不受信任: 右键 -> 允许启动(仅一次)" \
+               "GNOME desktops may ask to trust the launcher once (right-click -> Allow Launching)"
+fi
+# 双目录投放: 不同桌面壳读的目录不一样(中文 ~/桌面 vs ~/Desktop), 都放一份确保能看见
+for _dd in "${KIOSK_HOME}/桌面" "${KIOSK_HOME}/Desktop"; do
+    [ "${_dd}" = "${DESKTOP_DIR}" ] && continue
+    install -d "${_dd}"
+    cp -f "${DESK_FILE}" "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    sed -i 's/\r$//' "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    chmod 755 "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    chown "${KIOSK_USER}:${KIOSK_USER}" "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    chown "${KIOSK_USER}:${KIOSK_USER}" "${_dd}" 2>/dev/null || true
+done
+ok "桌面图标已生成: ${DESK_FILE} (+另一桌面目录副本)" \
+   "Desktop launcher created (plus a copy in the alternate desktop dir)"
+
+# 5) .xinitrc: 逐级尝试桌面, 全失败则降级为图标层+终端 —— 绝不留在黑屏+鼠标
+#    踩过的坑:
+#      a) exec /etc/X11/Xsession 会替换进程, Xsession 失败后进程即结束, 降级逻辑永远不执行
+#      b) 从未装过显示管理器的机器上 /etc/X11/Xsession 找不到 session-manager, 直接退出
+#      c) .Xauthority 权限错、/tmp/.X0-lock 残留都会让客户端连不上 X(看起来就是黑屏+鼠标)
+cat > "${KIOSK_HOME}/.xinitrc" <<'XINITEOF'
+#!/bin/sh
+# PVE-VDIClient STARTX kiosk (deploy_kiosk_startx.sh)
+# 所有启动动作写入 ~/xinit.log, 黑屏时先看它
+LOG="$HOME/xinit.log"
+echo "=== xinitrc $(date '+%F %T') ===" >>"$LOG" 2>&1
+# 日志重定向失败(如 $HOME 只读)时不要因此中断整个会话
+if : >>"$LOG" 2>/dev/null; then exec >>"$LOG" 2>&1; fi
+
+# X 认证文件权限修正(权限错会让 GUI 客户端连不上 X)
+[ -f "$HOME/.Xauthority" ] && chmod 600 "$HOME/.Xauthority" 2>/dev/null
+
+# 会话总线: 桌面环境(DDE/GNOME/xfce)多数依赖它
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then
+    eval "$(dbus-launch --sh-syntax)"
+    echo "dbus: ${DBUS_SESSION_BUS_ADDRESS:-failed}"
+fi
+
+# 1) Debian 标准会话(Ysession 只在前台跑, 返回即失败, 继续往下走)
+if [ -x /etc/X11/Xsession ]; then
+    echo "try: /etc/X11/Xsession"
+    /etc/X11/Xsession
+    echo "Xsession returned (failed), falling through"
+fi
+
+# 2) 逐个尝试 xsessions 里登记的会话
+#    必须"完整桌面优先": 按字母序 openbox 排在 xfce 前面, 先试 openbox 会得到空桌面
+TRIED=""
+try_session_file() {
+    _d="$1"
+    case " ${TRIED} " in *" ${_d} "*) return 0 ;; esac
+    TRIED="${TRIED} ${_d}"
+    _cmd=$(sed -n 's/^Exec=//p' "$_d" | head -n1 | sed 's/%[UuFfick]//g')
+    [ -n "$_cmd" ] || return 0
+    set -- $_cmd
+    [ -n "${1:-}" ] || return 0
+    case "$1" in
+        default|none) echo "skip alternatives placeholder: $_d"; return 0 ;;
+    esac
+    if command -v "$1" >/dev/null 2>&1; then
+        echo "try session: $_cmd (from $_d)"
+        "$@"
+        echo "session exited: $_cmd (rc=$?)"
+    else
+        echo "skip session: $1 not installed (from $_d)"
+    fi
+}
+
+# 2a) 完整桌面优先
+for kw in xfce4 gnome plasma kde dde lxde lxqt cinnamon mate budgie; do
+    for d in /usr/share/xsessions/*.desktop; do
+        [ -e "$d" ] || continue
+        if grep -qiE "^(Exec|Name|DesktopNames)=.*${kw}" "$d" 2>/dev/null; then
+            try_session_file "$d"
+        fi
+    done
+done
+# 2b) 其余会话(含裸窗口管理器)
+for d in /usr/share/xsessions/*.desktop; do
+    [ -e "$d" ] || continue
+    try_session_file "$d"
+done
+
+# 3) 兜底: 窗口管理器 + 桌面图标层 + 终端, 保证有可操作的画面
+echo "fallback: wm + desktop icons + xterm"
+for wm in openbox icewm fluxbox twm; do
+    if command -v "$wm" >/dev/null 2>&1; then echo "wm: $wm"; "$wm" & break; fi
+done
+if command -v pcmanfm >/dev/null 2>&1; then
+    echo "icons: pcmanfm --desktop"
+    pcmanfm --desktop >>"$LOG" 2>&1 &
+fi
+exec xterm -fa Monospace -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \
+    -e bash --rcfile "$HOME/.vdi-shellrc" -i
+XINITEOF
+chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
+chmod +x "${KIOSK_HOME}/.xinitrc"
+# 防 CRLF 污染: shebang 若变 "#!/bin/sh\r" 会直接执行失败
+sed -i 's/\r$//' "${KIOSK_HOME}/.xinitrc" 2>/dev/null || true
+ok "开机自启完成 (getty 自登录 + startx + 桌面图标/手动 vdi, 用户/user: ${KIOSK_USER})" \
+   "Boot autostart configured (getty autologin + startx; desktop icon or manual vdi)"
+fi   # end of mode branch
 
 # ---------- 8. 一键断开+瘦客户机关机 / one-click disconnect+poweroff ----------
 # 客户机 VM 可以是 Windows(disconnect.bat) 或 Linux/deepin(disconnect.sh)
@@ -687,16 +1011,15 @@ print("       提示: vdiclient 每次连接前自动重推, 自还原 VM 免维
 PYEOF
 
 # ---------- 8.9 部署自检 / post-deploy self-check ----------
-# 自检逻辑集中在 selfcheck.sh, 两个部署脚本共用, 避免各写一份导致漏改
+# 自检逻辑集中在 selfcheck.sh, 与部署模式无关的部分两模式共用
 say "开始部署自检..." "Running post-deploy self-check..."
 if [ -f "${APP_DIR}/selfcheck.sh" ]; then
-    bash "${APP_DIR}/selfcheck.sh" --mode lightdm --config "${CONFIG_FILE}" --user "${KIOSK_USER}" \
+    bash "${APP_DIR}/selfcheck.sh" --mode "${MODE}" --config "${CONFIG_FILE}" --user "${KIOSK_USER}" \
         || die "自检未通过, 按上面 fix 提示处理后重跑本脚本" \
                "Self-check failed; apply the fixes above and re-run"
 else
     warn "缺少 ${APP_DIR}/selfcheck.sh, 跳过自检" "selfcheck.sh missing, self-check skipped"
 fi
-
 # ---------- 9. 完成提示 / final hints ----------
 echo ""
 echo "============================================================"
@@ -705,7 +1028,16 @@ echo "------------------------------------------------------------"
 echo " 1. 手动测试/test:"
 echo "    ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}"
 echo " 2. 重启生效/reboot:"
-echo "    sudo systemctl restart lightdm  或/或  sudo reboot"
+if [ "${MODE}" = "lightdm" ]; then
+echo "    sudo reboot   (lightdm 自动登录, 重启后直接进入虚拟机)"
+echo "    After reboot: autologin then straight into the VM"
+else
+echo "    sudo reboot   (无 lightdm, tty1 自登录后进 startx 桌面)"
+echo "    重启后双击桌面图标 [教学桌面] 即连接虚拟机"
+echo "    After reboot: double-click the [Teaching Desktop] icon"
+echo "    图标/icon: ${DESK_FILE}"
+echo "    无桌面环境时降级为终端, 输入 vdi (fallback: type vdi)"
+fi
 echo " 3. USB 插入即用前提/PnP USB prerequisite (PVE 网页):"
 echo "    VM 硬件 -> 添加 -> USB 设备 -> 勾选 usb3"
 echo " 4. Windows 断开设置/windows disconnect setup:"
@@ -719,4 +1051,7 @@ echo "    桌面双击 点我关机.sh = 瘦客户机弹出双语读秒(10秒)�
 echo "    另: remote-viewer 退出(kiosk 断开)也会触发同一读秒关机"
 echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
+echo " 7. 图形会话日志/graphical session log (黑屏先看这个):"
+echo "    sudo cat ${KIOSK_HOME}/xinit.log   (root 下不要用 ~/xinit.log)"
+echo "    切到字符终端: Ctrl+Alt+F3 -> 登录 ${KIOSK_USER} -> 看日志; 强制退出 X: pkill Xorg"
 echo "============================================================"

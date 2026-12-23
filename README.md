@@ -11,8 +11,9 @@
 | 文件 | 作用 |
 |---|---|
 | `vdiclient.py` | 主程序：登录 → VM 列表 → 拉起 remote-viewer（跨平台 GUI） |
-| `deploy_kiosk.sh` | 部署 A：lightdm 自动登录，开机直接进 VM |
-| `deploy_kiosk_startx.sh` | 部署 B：不用显示管理器，getty 自登录 + startx，终端敲 `vdi` 进 VM |
+| `deploy_kiosk.sh` | **唯一部署脚本**，两种模式可选（见下） |
+| `deploy_kiosk_startx.sh` | 兼容转发壳：等价于 `deploy_kiosk.sh --mode=startx`，无独立逻辑 |
+| `selfcheck.sh` | 部署后自检（两个模式共用），输出 PASS/WARN/FAIL 与修复命令 |
 | `poweroff_watchdog.py` | 瘦客户机看门狗：收到关机请求或会话断开 → 双语读秒 10 秒 → 关机（ESC 取消） |
 | `shutdown.desktop` | 拷到**客户机桌面**的一键关机启动器 |
 | `vdiclient.ini.template` | 配置模板（中文注释） |
@@ -20,12 +21,14 @@
 
 ## 部署 / Deploy
 
-两个脚本**二选一**，均幂等（可重复运行）。
+一个脚本两种模式，均幂等（可重复运行）。直接运行会在开头询问选哪种：
 
-| 场景 | 命令 |
-|---|---|
-| 常规：lightdm 自动登录，开机即进 VM | `sudo bash deploy_kiosk.sh` |
-| 部分机器 lightdm 起不来：无显示管理器，手动进 VM | `sudo bash deploy_kiosk_startx.sh` |
+| 模式 | 行为 | 命令 |
+|---|---|---|
+| `lightdm` | 自动登录后**直接进 VM**（零交互，适合公共机） | `sudo bash deploy_kiosk.sh --mode=lightdm` |
+| `startx` | 自登录到**桌面**，点「教学桌面」图标或终端敲 `vdi` 再进 VM（可维护，便于排错） | `sudo bash deploy_kiosk.sh --mode=startx` |
+
+不带 `--mode` 时在终端里 1/2 选择（默认 2=startx）。旧入口 `deploy_kiosk_startx.sh` 仍可用，等价于 `--mode=startx`。
 
 首次运行交互 6 项（PVE IP、端口、用户、Token 名、Token 值、VMID），重跑自动读取现有 ini 免重输。
 
@@ -38,11 +41,11 @@ sudo REGEN_INI=1 bash deploy_kiosk.sh
 ```bash
 # 免交互 / unattended
 PVE_IP=192.168.1.10 PVE_PORT=8006 PVE_USER=root \
-TOKEN_NAME=vdi TOKEN_VALUE=xxxx AUTO_VMID=100 \
-sudo bash deploy_kiosk.sh
+TOKEN_NAME=vdi TOKEN_VALUE=xxxx AUTO_VMID=101 \
+sudo bash deploy_kiosk.sh --mode=startx
 ```
 
-部署脚本自动完成：系统依赖 → venv + pip 七源回退 → 生成并校验 ini（损坏自动备份重生成）→ 探测并改写 SPICE Proxy → USB udev `0666` → 开机自启 → SSH 密钥 + sudoers（仅放行 poweroff）→ 经 PVE guest agent 把断开文件推入客户机。
+部署脚本自动完成：系统依赖 → venv + pip 七源回退 → 生成并校验 ini（损坏自动备份重生成）→ 探测并改写 SPICE Proxy → USB udev `0666` → 开机自启 → SSH 密钥 + sudoers（仅放行 poweroff）→ 经 PVE guest agent 把断开文件推入客户机 → `selfcheck.sh` 自检（FAIL 即中止并给修复命令）。
 
 ## 前置条件 / Prerequisites
 

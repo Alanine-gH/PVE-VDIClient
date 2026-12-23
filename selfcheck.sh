@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================
 # selfcheck.sh — PVE-VDIClient 部署后自检 / post-deploy self-check
-# 两个部署脚本(deploy_kiosk.sh / deploy_kiosk_startx.sh)共用, 避免重复实现导致漏改
+# 由 deploy_kiosk.sh (双模式) 调用; deploy_kiosk_startx.sh 只是转发壳
 # 用法 / usage:
 #   sudo bash selfcheck.sh --mode startx|lightdm --config <ini> --user <kiosk用户>
 # 退出码 / exit: 0 = 无阻塞项, 1 = 有 FAIL
@@ -307,18 +307,18 @@ else
     if grep -qs "autologin ${KUSER}" /etc/systemd/system/getty@tty1.service.d/*.conf; then
         ok "tty1 自登录已配置 (${KUSER})"
     else
-        bad "tty1 自登录未配置, 开机停在登录提示" "重跑 deploy_kiosk_startx.sh"
+        bad "tty1 自登录未配置, 开机停在登录提示" "重跑 deploy_kiosk.sh (模式 startx)"
     fi
     KHOME=$(getent passwd "${KUSER}" 2>/dev/null | cut -d: -f6)
     if [ -n "${KHOME}" ] && grep -qE '(^|[[:space:]/])startx([[:space:]]|$)' "${KHOME}/.bash_profile" 2>/dev/null; then
         ok ".bash_profile 会在 tty1 自动 startx"
     else
-        bad ".bash_profile 未包含 startx" "重跑 deploy_kiosk_startx.sh"
+        bad ".bash_profile 未包含 startx" "重跑 deploy_kiosk.sh (模式 startx)"
     fi
     if [ -n "${KHOME}" ] && [ -f "${KHOME}/.xinitrc" ] && sh -n "${KHOME}/.xinitrc" 2>/dev/null; then
         ok ".xinitrc 语法正常"
     else
-        bad ".xinitrc 缺失或语法错误" "重跑 deploy_kiosk_startx.sh"
+        bad ".xinitrc 缺失或语法错误" "重跑 deploy_kiosk.sh (模式 startx)"
     fi
     XSESS=0
     for _xs in /usr/share/xsessions/*.desktop; do
@@ -352,22 +352,22 @@ else
     if [ -n "${KHOME}" ] && grep -q 'fallback: wm + desktop icons + xterm' "${KHOME}/.xinitrc" 2>/dev/null; then
         ok ".xinitrc 含降级链 (桌面失败落到图标层+终端)"
     else
-        bad ".xinitrc 缺降级链, 桌面失败会黑屏" "重跑 deploy_kiosk_startx.sh"
+        bad ".xinitrc 缺降级链, 桌面失败会黑屏" "重跑 deploy_kiosk.sh (模式 startx)"
     fi
     if [ -f "${KHOME}/桌面/教学桌面.desktop" ] || [ -f "${KHOME}/Desktop/教学桌面.desktop" ]; then
         ok "桌面图标已部署 (教学桌面.desktop)"
     else
-        bad "桌面图标缺失" "重跑 deploy_kiosk_startx.sh"
+        bad "桌面图标缺失" "重跑 deploy_kiosk.sh (模式 startx)"
     fi
     if [ -f /usr/local/share/icons/teaching-desktop.svg ]; then
         ok "SVG 图标存在"
     else
-        bad "SVG 图标缺失" "重跑 deploy_kiosk_startx.sh"
+        bad "SVG 图标缺失" "重跑 deploy_kiosk.sh (模式 startx)"
     fi
     if [ -x /usr/local/bin/vdi ]; then
         ok "vdi 命令可执行"
     else
-        bad "vdi 命令缺失" "重跑 deploy_kiosk_startx.sh"
+        bad "vdi 命令缺失" "重跑 deploy_kiosk.sh (模式 startx)"
     fi
     if [ -f "${KHOME}/xinit.log" ]; then
         ok "图形会话日志已有记录: ${KHOME}/xinit.log"
