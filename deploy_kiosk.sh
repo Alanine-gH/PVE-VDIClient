@@ -89,6 +89,50 @@ else
          "non-interactive: defaulting to startx"
 fi
 say "部署模式/deploy mode: ${MODE}" "Deploy mode: ${MODE}"
+# ---------- 1.6 配置来源: 手动 / 模板 / 已有 ini ----------
+# Config source: manual input, a site template, or the existing ini
+CONFIG_FILE="${APP_DIR}/vdiclient.ini"
+TPL_DIR="${APP_DIR}/templates"
+TPL_FILES=""
+if [ -d "${TPL_DIR}" ]; then
+    for _tf in "${TPL_DIR}"/*.ini; do
+        [ -e "${_tf}" ] && TPL_FILES="${TPL_FILES}${_tf}"$'\n'
+    done
+fi
+if [ -n "${TPL_FILES}" ]; then
+    echo ""
+    echo "=============================================="
+    echo " 配置来源 / config source"
+    echo "  1) 手动输入或沿用现有 vdiclient.ini / manual or existing ini"
+    _n=1
+    while IFS= read -r _tf; do
+        [ -n "${_tf}" ] || continue
+        _n=$((_n+1))
+        _tip=$(grep -oE '"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"' "${_tf}" 2>/dev/null | head -n1 | tr -d '"')
+        echo "  ${_n}) 模板/template ${_tf##*/}  (${_tip:-?})"
+    done <<< "${TPL_FILES}"
+    echo "=============================================="
+    while :; do
+        read -r -p "$(echo -e "${C_B}?${C_N} 选择/select [1-${_n}, 默认 1]: ")" _cs || die "读取输入失败/EOF" "input failed (EOF)"
+        _cs="${_cs:-1}"
+        case "${_cs}" in
+            1) break ;;
+            *) if [ "${_cs}" -ge 2 ] 2>/dev/null && [ "${_cs}" -le "${_n}" ] 2>/dev/null; then
+                   _pick=$(printf '%s' "${TPL_FILES}" | sed -n "$(( _cs - 1 ))p")
+                   if [ -n "${_pick}" ] && [ -f "${_pick}" ]; then
+                       if [ -f "${CONFIG_FILE}" ]; then
+                           cp -p "${CONFIG_FILE}" "${CONFIG_FILE}.bak.$(date +%s)"
+                       fi
+                       cp -f "${_pick}" "${CONFIG_FILE}"
+                       ok "已应用模板/applied template: ${_pick##*/}" "template applied"
+                       break
+                   fi
+               fi
+               warn "无效选择/invalid choice" "enter a number in range" ;;
+        esac
+    done
+fi
+
 # ---------- 2. 输入(已有配置自动读取 / re-run reads existing ini) ----------
 ask() { # ask 变量 提示(双语) 默认 是否必填
     local __var="$1" __msg="$2" __def="${3:-}" __req="${4:-y}" __in=""

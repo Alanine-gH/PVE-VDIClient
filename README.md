@@ -39,6 +39,21 @@ sudo bash deploy_kiosk.sh
 
 部署脚本自动完成：系统依赖 → venv + pip 七源回退 → 生成并校验 ini（损坏自动备份重生成）→ 探测并改写 SPICE Proxy → USB udev `0666` → 开机自启 → SSH 密钥 + sudoers（仅放行 poweroff）→ 经 PVE guest agent 把断开文件推入客户机 → `selfcheck.sh` 自检（FAIL 即中止并给修复命令）。
 
+## 站点模板 / Site templates
+
+`templates/` 下每个 `.ini` 是一个站点预设（PVE 地址 + Token + VMID）。部署脚本启动时会列出这些模板，输入序号即套用；也可以直接拷贝：
+
+```bash
+cp templates/mingzhi.ini /opt/pve-vdiclient/vdiclient.ini
+```
+
+| 模板 | 站点 |
+|---|---|
+| `mingyuan.ini` | 明远楼 `10.64.31.211` |
+| `mingzhi.ini` | 明志楼 `172.30.1.13` |
+
+模板含 API Token 明文，`/templates/` 已在 `.gitignore` 中，**不要提交到仓库**。要改地址/Token 直接编辑模板文件，重跑部署即生效。
+
 ## 前置条件 / Prerequisites
 
 | 位置 | 要求 |

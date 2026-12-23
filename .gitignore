@@ -16,3 +16,5 @@ vdiclient.spec
 venv/
 .venv/
 vdiclient.ini
+# 站点模板含 API Token 明文, 禁止入库 / site templates contain API tokens
+/templates/
