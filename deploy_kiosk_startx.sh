@@ -679,20 +679,42 @@ if [ -x /etc/X11/Xsession ]; then
     echo "Xsession returned (failed), falling through"
 fi
 
-# 2) 逐个尝试 xsessions 里登记的会话(按 Exec 字段)
+# 2) 逐个尝试 xsessions 里登记的会话
+#    必须"完整桌面优先": 按字母序 openbox 排在 xfce 前面, 先试 openbox 会得到空桌面
+TRIED=""
+try_session_file() {
+    _d="$1"
+    case " ${TRIED} " in *" ${_d} "*) return 0 ;; esac
+    TRIED="${TRIED} ${_d}"
+    _cmd=$(sed -n 's/^Exec=//p' "$_d" | head -n1 | sed 's/%[UuFfick]//g')
+    [ -n "$_cmd" ] || return 0
+    set -- $_cmd
+    [ -n "${1:-}" ] || return 0
+    case "$1" in
+        default|none) echo "skip alternatives placeholder: $_d"; return 0 ;;
+    esac
+    if command -v "$1" >/dev/null 2>&1; then
+        echo "try session: $_cmd (from $_d)"
+        "$@"
+        echo "session exited: $_cmd (rc=$?)"
+    else
+        echo "skip session: $1 not installed (from $_d)"
+    fi
+}
+
+# 2a) 完整桌面优先
+for kw in xfce4 gnome plasma kde dde lxde lxqt cinnamon mate budgie; do
+    for d in /usr/share/xsessions/*.desktop; do
+        [ -e "$d" ] || continue
+        if grep -qiE "^(Exec|Name|DesktopNames)=.*${kw}" "$d" 2>/dev/null; then
+            try_session_file "$d"
+        fi
+    done
+done
+# 2b) 其余会话(含裸窗口管理器)
 for d in /usr/share/xsessions/*.desktop; do
     [ -e "$d" ] || continue
-    cmd=$(sed -n 's/^Exec=//p' "$d" | head -n1 | sed 's/%[UuFfick]//g')
-    [ -n "$cmd" ] || continue
-    set -- $cmd
-    [ -n "${1:-}" ] || continue
-    if command -v "$1" >/dev/null 2>&1; then
-        echo "try session: $cmd (from $d)"
-        "$@"
-        echo "session exited: $cmd (rc=$?)"
-    else
-        echo "skip session: $1 not installed (from $d)"
-    fi
+    try_session_file "$d"
 done
 
 # 3) 兜底: 窗口管理器 + 桌面图标层 + 终端, 保证有可操作的画面
@@ -1000,18 +1022,25 @@ except Exception as e:
     raise SystemExit
 
 node = None
+list_errors = []
 for n in nodes:
     try:
         for vm in api(f"/api2/json/nodes/{n}/qemu"):
             if vm.get("vmid") == int(vmid):
                 node = n
                 break
-    except Exception:
-        pass
+    except urllib.error.HTTPError as e:
+        list_errors.append(f"{n}=HTTP {e.code}")
+    except Exception as e:
+        list_errors.append(f"{n}={type(e).__name__}")
     if node:
         break
 if not node:
-    print(f"FAIL|所有节点都找不到 VMID={vmid}")
+    # 区分"没权限列 VM"和"VM 真的不存在", 否则用户会去查不存在的 VM
+    if list_errors:
+        print(f"FAIL|无法列出 VM ({', '.join(list_errors)}): Token 缺 VM.Audit 或节点不可达")
+    else:
+        print(f"FAIL|节点上确实没有 VMID={vmid} (检查 auto_vmid 是否填错)")
     raise SystemExit
 print(f"PASS|找到 VM {vmid} (节点 {node})")
 
@@ -1059,7 +1088,8 @@ else
     chk_bad "tty1 自登录未配置, 开机停在登录提示" "重跑本脚本"
 fi
 if [ -x "${KIOSK_HOME}/.bash_profile" ] || [ -f "${KIOSK_HOME}/.bash_profile" ]; then
-    if grep -q 'exec startx' "${KIOSK_HOME}/.bash_profile"; then
+    # 匹配独立的 startx 调用(不依赖是否写成 exec startx)
+    if grep -qE '(^|[[:space:]/])startx([[:space:]]|$)' "${KIOSK_HOME}/.bash_profile"; then
         chk_ok ".bash_profile 会在 tty1 自动 startx"
     else
         chk_bad ".bash_profile 未包含 startx" "重跑本脚本"
@@ -1114,7 +1144,16 @@ if [ "${XSESS}" -gt 0 ]; then
     for _xs in /usr/share/xsessions/*.desktop; do
         _name=$(sed -n 's/^Name=//p' "${_xs}" | head -n1)
         _exec=$(sed -n 's/^Exec=//p' "${_xs}" | head -n1 | sed 's/%[UuFfick]//g' | awk '{print $1}')
-        if [ -n "${_exec}" ] && command -v "${_exec}" >/dev/null 2>&1; then
+        # default.desktop 是 alternatives 包装, Exec=default 由 x-session-manager 决定, 不是真程序
+        if [ "${_exec}" = "default" ] || [ "${_exec}" = "none" ]; then
+            _alt=$(readlink -f /etc/alternatives/x-session-manager 2>/dev/null)
+            if [ -n "${_alt}" ] && [ -x "${_alt}" ]; then
+                chk_ok "会话 ${_name:-default} 走 alternatives -> ${_alt}"
+            else
+                chk_warn "default 会话未设定 x-session-manager" \
+                         ".xinitrc 会自动跳过它并尝试其他会话(如 Xfce)"
+            fi
+        elif [ -n "${_exec}" ] && command -v "${_exec}" >/dev/null 2>&1; then
             chk_ok "会话可用: ${_name:-$(basename "${_xs}")} -> ${_exec}"
         else
             chk_warn "会话 ${_name:-$(basename "${_xs}")} 的启动程序缺失: ${_exec:-未知}" \
@@ -1137,6 +1176,13 @@ if grep -q 'fallback: wm + desktop icons + xterm' "${KIOSK_HOME}/.xinitrc" 2>/de
     chk_ok ".xinitrc 含降级链 (桌面失败自动落到图标层+终端)"
 else
     chk_bad ".xinitrc 缺少降级链, 桌面失败会黑屏" "重跑本脚本"
+fi
+# 图形会话日志: 重启跑过一次 startx 后才存在
+if [ -f "${KIOSK_HOME}/xinit.log" ]; then
+    chk_ok "图形会话日志已有记录: ${KIOSK_HOME}/xinit.log"
+else
+    chk_warn "尚无 ${KIOSK_HOME}/xinit.log (重启后由 startx 生成)" \
+             "重启后排查: sudo cat ${KIOSK_HOME}/xinit.log"
 fi
 
 # 10) 桌面图标
@@ -1242,6 +1288,6 @@ echo "    另: remote-viewer 退出(kiosk 断开)也会触发同一读秒关机"
 echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
 echo " 7. 图形会话日志/graphical session log (黑屏先看这个):"
-echo "    cat ${KIOSK_HOME}/xinit.log"
+echo "    sudo cat ${KIOSK_HOME}/xinit.log   (root 下不要用 ~/xinit.log)"
 echo "    切到字符终端: Ctrl+Alt+F3 -> 登录 ${KIOSK_USER} -> 看日志; 强制退出 X: pkill Xorg"
 echo "============================================================"
