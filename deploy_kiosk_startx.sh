@@ -133,6 +133,54 @@ apt install -y -qq git python3 python3-venv python3-pip python3-tk \
     || die "apt 安装失败" "apt install failed"
 ok "系统依赖完成" "System dependencies done"
 
+# ---------- 3.5 PVE 连通性预检 / preflight (fail fast) ----------
+# 网络不通时后续所有 API 调用都会超时, 这里提前判定并给出排查方向
+say "预检 PVE 连通性 ${PVE_IP}:${PVE_PORT} ..." \
+    "Preflight PVE connectivity ${PVE_IP}:${PVE_PORT} ..."
+if [ "${SKIP_NET_CHECK:-0}" = "1" ]; then
+    warn "SKIP_NET_CHECK=1: 跳过连通性预检 (网络稍后再排)" \
+         "SKIP_NET_CHECK=1: connectivity preflight skipped"
+    NET_RES="SKIP|skipped"
+else
+NET_RES=$(python3 - "${PVE_IP}" "${PVE_PORT}" <<'PYEOF'
+import socket, ssl, sys
+ip, port = sys.argv[1], int(sys.argv[2])
+try:
+    s = socket.create_connection((ip, port), timeout=6)
+except socket.timeout:
+    print("TIMEOUT|connect timed out (6s)"); raise SystemExit
+except OSError as e:
+    print(f"REFUSED|{e.strerror or e}"); raise SystemExit
+ctx = ssl.create_default_context()
+ctx.check_hostname = False
+ctx.verify_mode = ssl.CERT_NONE
+try:
+    t = ctx.wrap_socket(s, server_hostname=ip)
+    t.close()
+    print("OK|tcp+tls")
+except Exception as e:
+    try: s.close()
+    except Exception: pass
+    print(f"TLS|{type(e).__name__}: {e}")
+PYEOF
+) || NET_RES=""
+fi
+case "${NET_RES%%|*}" in
+    SKIP)
+        : ;;
+    OK)
+        ok "PVE 连通性正常 (TCP + TLS 握手)" "PVE reachable (TCP + TLS handshake)" ;;
+    TIMEOUT|REFUSED)
+        die "连不上 PVE ${PVE_IP}:${PVE_PORT} [${NET_RES%%|*}]" \
+            "排查: 1) ping ${PVE_IP}  2) ip a 看是否同网段  3) PVE 防火墙放行 8006  4) IP/端口是否填错  5) curl -k https://${PVE_IP}:${PVE_PORT}" ;;
+    TLS)
+        die "TCP 通但 TLS 握手失败: ${NET_RES#*|}" \
+            "依次排查: 1) 重试一次(偶发)  2) systemctl status pveproxy (PVE 上)  3) MTU 过大(PPPoE/VPN 常见, 试 ip link set dev <网卡> mtu 1400)  4) 中间设备拦截 443/8006" ;;
+    *)
+        die "无法预检 PVE 连通性 (python3 不可用?)" \
+            "手动测试: curl -k https://${PVE_IP}:${PVE_PORT}" ;;
+esac
+
 # ---------- 4. venv + 多 pip 源 / venv + mirror fallback ----------
 VENV_PY="${APP_DIR}/venv/bin/python"
 say "创建/复用虚拟环境 ..." "Creating/reusing venv ..."
@@ -307,27 +355,41 @@ if [ -n "${TOKEN_NAME:-}" ] && [ -n "${TOKEN_VALUE:-}" ]; then
     say "自动探测 SPICE Proxy (调 PVE API)..." \
         "Probing SPICE proxy via PVE API..."
     PROBE_INFO=$(python3 - "${PVE_IP}" "${PVE_PORT}" "${PVE_USER}" "${PVE_BACKEND}" \
-        "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" <<'PYEOF'
-import sys, json, ssl, urllib.request, urllib.error
+        "${TOKEN_NAME}" "${TOKEN_VALUE}" "${AUTO_VMID}" <<'PYEOF' 2>/dev/null
+import sys, json, ssl, socket, urllib.request, urllib.error
 ip, port, user, backend, tname, tval, vmid = sys.argv[1:8]
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 auth = f"PVEAPIToken={user}@{backend}!{tname}={tval}"
+
 def req(path, post=False):
     r = urllib.request.Request(f"https://{ip}:{port}{path}", headers={"Authorization": auth})
     if post:
         r.method = "POST"
     try:
-        return json.load(urllib.request.urlopen(r, context=ctx, timeout=10))["data"]
+        return json.load(urllib.request.urlopen(r, context=ctx, timeout=15))["data"]
     except urllib.error.HTTPError as e:
         if e.code == 401:
-            sys.exit(f"HTTP 401 认证失败/token或user/backend不一致 | auth failed, check token & user@backend")
+            print("ERR|HTTP 401 认证失败: token 名/值 或 user@backend 不匹配"); raise SystemExit
         if e.code == 403:
-            sys.exit(f"HTTP 403 权限不足: Token特权分离未取消或未授权PVEAuditor | forbidden, privilege separation or ACL")
-        sys.exit(f"PVE API 错误 {e.code} | PVE API error {e.code}: {e.reason}")
-node = req("/api2/json/nodes")[0]["node"]
-d = req(f"/api2/json/nodes/{node}/qemu/{vmid}/spiceproxy", post=True)
+            print("ERR|HTTP 403 权限不足: Token 特权分离未取消, 或未授权 VM.Audit/VM.Console"); raise SystemExit
+        print(f"ERR|PVE API 错误 {e.code}: {e.reason}"); raise SystemExit
+
+# 关键: 捕获 URLError/超时, 不把 traceback 甩到屏幕上(截图里的噪音来源)
+try:
+    node = req("/api2/json/nodes")[0]["node"]
+    d = req(f"/api2/json/nodes/{node}/qemu/{vmid}/spiceproxy", post=True)
+except urllib.error.URLError as e:
+    reason = getattr(e, "reason", e)
+    if isinstance(reason, socket.timeout) or "timed out" in str(reason).lower():
+        print(f"ERR|连接 {ip}:{port} 超时 — 检查网段/防火墙/MTU(可试把网卡 MTU 降到 1400)")
+    else:
+        print(f"ERR|{reason}")
+    raise SystemExit
+except Exception as e:
+    print(f"ERR|{type(e).__name__}: {e}"); raise SystemExit
+
 proxy = d.get("proxy", "").replace("http://", "")
 print(f"{node}|{proxy}|{d.get('host','')}|{d.get('port','')}|{d.get('tls-port','')}")
 PYEOF
@@ -335,6 +397,9 @@ PYEOF
     if [ -z "${PROBE_INFO}" ]; then
         warn "PVE API 探测失败, 跳过自动改写" \
              "PVE API probe failed, auto rewrite skipped"
+    elif [ "${PROBE_INFO%%|*}" = "ERR" ]; then
+        warn "SPICE Proxy 未写入: ${PROBE_INFO#*|}" \
+             "SPICE proxy not written; fix the above and re-run (connection may fail across subnets)"
     else
         IFS='|' read -r NODE SPICE_PROXY VV_HOST VV_PORT VV_TLSPORT <<< "${PROBE_INFO}"
         say "节点/node=${NODE} host=${VV_HOST} port=${VV_PORT} tls-port=${VV_TLSPORT} proxy=${SPICE_PROXY}"
