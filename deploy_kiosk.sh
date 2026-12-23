@@ -214,6 +214,17 @@ case "${NET_RES%%|*}" in
             "手动测试: curl -k https://${PVE_IP}:${PVE_PORT}" ;;
 esac
 
+# SPICE 代理端口 3128: 跨网段(如 172.x 到另一栋楼)必须可达, 否则 remote-viewer 会卡在连接
+# SPICE proxy port 3128 must be reachable across subnets, otherwise the viewer hangs
+if [ "${NET_RES%%|*}" = "OK" ]; then
+    if python3 -c "import socket; socket.create_connection(('${PVE_IP}',3128),timeout=4).close()" 2>/dev/null; then
+        ok "SPICE 代理端口 3128 可达/port 3128 reachable (cross-subnet ok)" "proxy port reachable"
+    else
+        warn "SPICE 代理端口 3128 不可达: 跨网段连接会卡住或失败" \
+             "SPICE proxy 3128 unreachable: cross-subnet sessions will hang - open it on the firewall"
+    fi
+fi
+
 # ---------- 4. venv + 多 pip 源 / venv + mirror fallback ----------
 VENV_PY="${APP_DIR}/venv/bin/python"
 say "创建/复用虚拟环境 ..." "Creating/reusing venv ..."

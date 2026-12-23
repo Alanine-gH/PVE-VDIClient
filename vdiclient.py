@@ -14,6 +14,7 @@ import subprocess
 import sys # Added for sys.stderr
 import math
 import base64
+import socket
 from time import sleep
 from io import StringIO, BytesIO
 
@@ -21,6 +22,7 @@ from io import StringIO, BytesIO
 
 class G:
 	spiceproxy_conv = {}
+	cur_host = None   # 登录用的 PVE 地址, 供 proxy 兜底使用
 	proxmox = None
 	icon = None
 	vvcmd = None
@@ -663,6 +665,35 @@ def agent_push_disconnect(vmnode, vmid):
 	except Exception:
 		return # best effort: never block the SPICE session on push failure
 
+def split_hostport(value):
+	# 'proto://host:port' 或 'host:port' -> (host, port)；解析失败返回 ('', 0)
+	s = str(value).strip()
+	if '://' in s:
+		s = s.split('://', 1)[1]
+	s = s.strip('/')
+	host, _, port = s.partition(':')
+	try:
+		p = int(port)
+	except Exception:
+		p = 0
+	return host, p
+
+def looks_like_ip(h):
+	# 只判断 IPv4 字面量；主机名需要走兜底逻辑
+	parts = str(h).split('.')
+	return len(parts) == 4 and all(p.isdigit() for p in parts)
+
+def tcp_alive(host, port, timeout=3.0):
+	# 起 remote-viewer 之前先探一次, 不通就明确报错, 避免全屏卡死
+	if not host or not port:
+		return False
+	try:
+		socket.create_connection((host, int(port)), timeout=timeout).close()
+		return True
+	except Exception:
+		return False
+
+
 def vmaction(vmnode, vmid, vmtype, action='connect'):
 	status = False
 	if vmtype == 'qemu':
@@ -759,14 +790,29 @@ def vmaction(vmnode, vmid, vmtype, action='connect'):
 		win_popup_button(f"Unable to connect to VM {vmid}:\n{e!r}\nIs SPICE display configured for your VM?", 'OK')
 		return False
 	confignode = ConfigParser()
-	confignode['virt-viewer'] = {}
+	proxy_target = None
 	for key, value in spiceconfig.items():
 		if key == 'proxy':
-			val = value[7:].lower()
+			# SPICE 连接: 同网段可直连, 跨网段必须走 proxy(3128)。PVE 返回的 proxy 常是主机名,
+			# 校园网里主机名往往解析不到; 若 ini 的 [SpiceProxyRedirect] 没配映射, remote-viewer
+			# 会一直卡在连接(全屏黑 + 键鼠被 kiosk 吞掉), 表现为整个客户端卡死。
+			raw = f'{value}'
+			val = raw[7:].lower() if raw.lower().startswith('http://') else raw.lower()
 			if val in G.spiceproxy_conv:
-				confignode['virt-viewer'][key] = f'http://{G.spiceproxy_conv[val]}'
+				raw = f'http://{G.spiceproxy_conv[val]}'
 			else:
-				confignode['virt-viewer'][key] = f'{value}'
+				phost, pport = split_hostport(val)
+				if not looks_like_ip(phost) and G.cur_host:
+					# 主机名: 校园网常解析不到, 直接用当前 PVE 地址
+					raw = f'http://{G.cur_host}:{pport or 3128}'
+					print(f'[vdiclient] proxy host {phost} -> {G.cur_host}:{pport or 3128}', file=sys.stderr)
+				elif looks_like_ip(phost) and G.cur_host and phost != G.cur_host:
+					# 是 IP 但可能属于别的网段(如换楼后): 先探一下, 不通就用当前 PVE 地址
+					if not tcp_alive(phost, pport or 3128, timeout=2):
+						raw = f'http://{G.cur_host}:{pport or 3128}'
+						print(f'[vdiclient] proxy {phost}:{pport or 3128} unreachable -> {G.cur_host}:{pport or 3128}', file=sys.stderr)
+			confignode['virt-viewer'][key] = raw
+			proxy_target = split_hostport(raw)
 		else:
 			confignode['virt-viewer'][key] = f'{value}'
 	if G.addl_params:
@@ -778,6 +824,30 @@ def vmaction(vmnode, vmid, vmtype, action='connect'):
 	inistring = inifile.read()
 	if G.inidebug:
 		closed = iniwin(inistring)
+	# 起 remote-viewer 之前先探连通性: 跨网段 proxy 不通时, viewer 会全屏卡住且键鼠被吞,
+	# 那种状态无法自救; 这里改成明确报错, 让用户/守护进程可以重试。
+	if proxy_target:
+		probe_host, probe_port = proxy_target
+		if not tcp_alive(probe_host, probe_port):
+			win_popup_button(
+				f'Cannot reach SPICE proxy {probe_host}:{probe_port}\n无法连接 SPICE 代理 {probe_host}:{probe_port}\n'
+				'check firewall / [SpiceProxyRedirect] / MTU 1400\n排查: 端口放行、代理映射、MTU 降到 1400',
+				'OK')
+			return False
+	else:
+		dhost = str(spiceconfig.get('host') or '')
+		dport = spiceconfig.get('port') or spiceconfig.get('tls-port') or 0
+		try:
+			dport = int(dport)
+		except Exception:
+			dport = 0
+		if dhost and dport and not tcp_alive(dhost, dport):
+			win_popup_button(
+				f'Cannot reach SPICE host {dhost}:{dport}\n无法连接 SPICE 主机 {dhost}:{dport}\n'
+				'check VM SPICE port / firewall / MTU 1400\n排查: VM 的 SPICE 端口、防火墙、MTU 降到 1400',
+				'OK')
+			return False
+
 	connpop = win_popup(f'Connecting to {vmstatus["name"]}...')
 	if not spawn_viewer(inistring):
 		connpop.close()
@@ -850,6 +920,7 @@ def pveauth(username, passwd=None, totp=None):
 						port=port
 					)
 				connected = True
+				G.cur_host = host   # 记录实际连上的 PVE 地址, 供 SPICE proxy 兜底
 				authenticated = True
 				return connected, authenticated, err
 			except proxmoxer.backends.https.AuthenticationError as e:
