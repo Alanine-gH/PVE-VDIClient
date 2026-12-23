@@ -21,6 +21,7 @@ import proxmoxer
 
 POLL_INTERVAL = 3          # seconds between flag polls / 轮询间隔
 COUNTDOWN_SECONDS = 10     # 读秒时长 / countdown length
+MIN_SESSION_SECONDS = 60   # viewer 至少稳定运行这么久, 退出才触发关机(防启动期闪退误关机)
 WIN_FLAG = 'C:\\Users\\Public\\vdi-poweroff-request'
 LINUX_FLAG = '/tmp/vdi-poweroff-request'
 VIEWER_PROC = 'remote-viewer'
@@ -153,7 +154,7 @@ def main():
 	print('[watchdog] started, auto_vmid =', cfg['auto_vmid'], flush=True)
 
 	px = None
-	seen_viewer = False
+	viewer_since = None
 	while True:
 		qemu = None
 		is_win = False
@@ -185,16 +186,23 @@ def main():
 			continue
 
 		running = viewer_running()
-		if seen_viewer and not running:
-			print('[watchdog] viewer exited (kiosk link down), countdown', flush=True)
-			if countdown('Kiosk 连接已断开', 'Kiosk session ended'):
-				seen_viewer = False
-				subprocess.run(['sudo', '/sbin/poweroff'])
-				return
-			print('[watchdog] countdown cancelled', flush=True)
-			seen_viewer = False  # wait for a brand-new session before re-arming
-		elif running:
-			seen_viewer = True
+		now = time.time()
+		if running:
+			if viewer_since is None:
+				viewer_since = now
+		else:
+			# 只有稳定运行 >= MIN_SESSION_SECONDS 的会话结束才关机, 启动期闪退忽略
+			if viewer_since is not None:
+				uptime = now - viewer_since
+				viewer_since = None
+				if uptime >= MIN_SESSION_SECONDS:
+					print(f'[watchdog] viewer exited after {uptime:.0f}s, countdown', flush=True)
+					if countdown('Kiosk 连接已断开', 'Kiosk session ended'):
+						subprocess.run(['sudo', '/sbin/poweroff'])
+						return
+					print('[watchdog] countdown cancelled', flush=True)
+				else:
+					print(f'[watchdog] viewer exited after {uptime:.0f}s (< {MIN_SESSION_SECONDS}s), ignored', flush=True)
 		time.sleep(POLL_INTERVAL)
 
 

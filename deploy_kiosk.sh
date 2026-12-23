@@ -36,6 +36,13 @@ die()  { echo -e "${C_R}[FAIL]${C_N} $1" >&2; if [ -n "${2:-}" ]; then echo -e "
 [ "$(id -u)" -eq 0 ] || die "请提权运行: sudo bash $0" \
     "Run as root: sudo bash $0"
 
+# 所有选择都在运行时询问 -> 必须交互运行, 否则 ask() 会在 EOF 上死循环
+# Every choice is a runtime prompt, so stdin must be a terminal
+if [ ! -t 0 ]; then
+    die "本脚本必须交互运行(需要回答提问) / must run interactively" \
+        "在终端里执行/run in a terminal: sudo bash $0"
+fi
+
 # ---------- 1. 定位/获取项目 / locate or clone repo ----------
 if [ -f "${SCRIPT_DIR}/vdiclient.py" ]; then
     APP_DIR="${SCRIPT_DIR}"
@@ -87,10 +94,10 @@ ask() { # ask 变量 提示(双语) 默认 是否必填
     local __var="$1" __msg="$2" __def="${3:-}" __req="${4:-y}" __in=""
     while :; do
         if [ -n "$__def" ]; then
-            read -r -p "$(echo -e "${C_B}?${C_N} ${__msg} [${__def}]: ")" __in
+            read -r -p "$(echo -e "${C_B}?${C_N} ${__msg} [${__def}]: ")" __in || die "读取输入失败/EOF (需要交互终端)" "input read failed (interactive terminal required)"
             __in="${__in:-$__def}"
         else
-            read -r -p "$(echo -e "${C_B}?${C_N} ${__msg}: ")" __in
+            read -r -p "$(echo -e "${C_B}?${C_N} ${__msg}: ")" __in || die "读取输入失败/EOF (需要交互终端)" "input read failed (interactive terminal required)"
         fi
         if [ -z "$__in" ] && [ "$__req" = "y" ]; then warn "该项必填" "required"; continue; fi
         printf -v "$__var" '%s' "$__in"
@@ -549,19 +556,34 @@ usermod -aG autologin "${KIOSK_USER}"
 
 # 会话起来后拉起 vdiclient(自动连 auto_vmid) + 看门狗
 cat > /etc/X11/Xsession.d/95vdiclient-autostart <<EOF
-# PVE-VDIClient kiosk autostart (lightdm mode)
-if [ -x "${VENV_PY}" ] && ! pgrep -f 'vdiclient\\.py' >/dev/null 2>&1; then
-    (${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE} \\
-        >> ${KIOSK_HOME}/vdiclient.log 2>&1) &
-fi
-if [ -x "${VENV_PY}" ] && ! pgrep -f 'poweroff_watchdog\\.py' >/dev/null 2>&1; then
-    (${VENV_PY} ${APP_DIR}/poweroff_watchdog.py --config_location ${CONFIG_FILE} \\
-        >> ${KIOSK_HOME}/watchdog.log 2>&1) &
+# PVE-VDIClient kiosk autostart + guardian (lightdm mode)
+# vdiclient 崩溃会自动重启(最多 10 次); 正常退出(rc=0)不再拉起
+if [ -x "${VENV_PY}" ]; then
+    # 看门狗: 只保留一份
+    if ! pgrep -f 'poweroff_watchdog\.py' >/dev/null 2>&1; then
+        (${VENV_PY} ${APP_DIR}/poweroff_watchdog.py --config_location ${CONFIG_FILE} \
+            >> ${KIOSK_HOME}/watchdog.log 2>&1) &
+    fi
+    # 主程序: 守护重启
+    if ! pgrep -f 'vdiclient\.py' >/dev/null 2>&1; then
+        (
+          n=0
+          while [ \$n -lt 10 ]; do
+            ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE} \
+                >> ${KIOSK_HOME}/vdiclient.log 2>&1
+            rc=\$?
+            [ \$rc -eq 0 ] && break
+            n=\$((n+1))
+            echo "[guardian] vdiclient exited rc=\$rc, restart \$n/10" >> ${KIOSK_HOME}/vdiclient.log
+            sleep 5
+          done
+        ) &
+    fi
 fi
 EOF
 chmod 644 /etc/X11/Xsession.d/95vdiclient-autostart
 
-# 直接进 VM 的 .xinitrc(覆盖 startx 模式的降级链)
+# 直接进 VM 的 .xinitrc: lightdm+openbox 不会读它, 但手动 startx 时会用; 同时覆盖 startx 模式的降级链
 cat > "${KIOSK_HOME}/.xinitrc" <<EOF
 #!/bin/sh
 exec ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}
@@ -572,6 +594,13 @@ sed -i 's/\r$//' "${KIOSK_HOME}/.xinitrc" 2>/dev/null || true
 
 # lightdm+openbox 下没有桌面图标层, 清掉 startx 模式留下的图标避免误解
 rm -f "${KIOSK_HOME}/桌面/教学桌面.desktop" "${KIOSK_HOME}/Desktop/教学桌面.desktop" 2>/dev/null || true
+# 清掉 startx 模式在 tty1 上的自动 startx, 避免与 lightdm 抢 X
+if [ -f "${KIOSK_HOME}/.bash_profile" ] && \
+   grep -qE '(^|[[:space:]/])startx([[:space:]]|$)' "${KIOSK_HOME}/.bash_profile" 2>/dev/null; then
+    mv -f "${KIOSK_HOME}/.bash_profile" "${KIOSK_HOME}/.bash_profile.startx.bak" 2>/dev/null \
+        || rm -f "${KIOSK_HOME}/.bash_profile" 2>/dev/null || true
+    ok "已停用 tty1 自动 startx(避免与 lightdm 冲突)" "tty1 auto-startx disabled (avoids clashing with lightdm)"
+fi
 systemctl enable lightdm 2>/dev/null || true
 ok "开机自启完成 (lightdm 自动登录 + 直接进 VM, 用户/user: ${KIOSK_USER})" \
    "Boot autostart done (lightdm autologin, straight into the VM)"
@@ -601,6 +630,8 @@ systemctl enable getty@tty1 2>/dev/null || true
 cat > "${KIOSK_HOME}/.bash_profile" <<EOF
 # PVE-VDIClient kiosk (deploy_kiosk.sh, startx mode)
 # 仅 tty1 且无 DISPLAY 时进 X; startx 退出后 sleep 3 再交给 getty 重新拉起,
+# 保留用户环境(PATH 等), 避免只读 .bash_profile 而丢掉 ~/.profile
+[ -f "\$HOME/.profile" ] && . "\$HOME/.profile"
 # 避免 startx 立即失败导致疯狂闪屏(不用 exec, 让控制权回到外壳)
 if [ -z "\$DISPLAY" ] && [ "\$(tty 2>/dev/null)" = "/dev/tty1" ] \\
    && command -v startx >/dev/null 2>&1; then
@@ -752,7 +783,7 @@ if command -v xfconf-query >/dev/null 2>&1 || [ -d "${KIOSK_HOME}/.config/xfce4"
 <channel name="xfce4-desktop" version="1.0">
   <property name="desktop-icons" type="empty">
     <property name="style" type="int" value="2"/>
-    <property name="icon-size" type="uint" value="48"/>
+    <property name="icon-size" type="int" value="48"/>
     <property name="file-icons" type="empty">
       <property name="show-home" type="bool" value="false"/>
       <property name="show-filesystem" type="bool" value="false"/>
@@ -801,7 +832,7 @@ fi
         if command -v xfconf-query >/dev/null 2>&1 && xfconf-query -c xfce4-desktop -l >/dev/null 2>&1; then
             xfconf-query -c xfce4-desktop -p /desktop-icons/style -n -t int -s 2 2>/dev/null \
                 || xfconf-query -c xfce4-desktop -p /desktop-icons/style -s 2 2>/dev/null || true
-            xfconf-query -c xfce4-desktop -p /desktop-icons/icon-size -n -t uint -s 48 2>/dev/null || true
+            xfconf-query -c xfce4-desktop -p /desktop-icons/icon-size -n -t int -s 48 2>/dev/null || true
             echo "xfce desktop icons: style=2 applied"
             break
         fi
