@@ -133,6 +133,13 @@ apt install -y -qq git python3 python3-venv python3-pip python3-tk \
     || die "apt 安装失败" "apt install failed"
 ok "系统依赖完成" "System dependencies done"
 
+# X 运行时目录权限(异常时 GUI 客户端连不上 X, 表现就是黑屏+鼠标)
+if [ -d /tmp/.X11-unix ]; then
+    chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+    chown root:root /tmp/.X11-unix 2>/dev/null || true
+fi
+rm -f /tmp/.X0-lock 2>/dev/null || true
+
 # ---------- 3.5 PVE 连通性预检 / preflight (fail fast) ----------
 # 网络不通时后续所有 API 调用都会超时, 这里提前判定并给出排查方向
 say "预检 PVE 连通性 ${PVE_IP}:${PVE_PORT} ..." \
@@ -473,6 +480,18 @@ fi
 KIOSK_HOME="$(getent passwd "${KIOSK_USER}" | cut -d: -f6)"
 [ -n "${KIOSK_HOME}" ] && [ -d "${KIOSK_HOME}" ] || die "用户创建失败" "user create failed"
 
+# 硬件组: 桌面环境(DDE/xfce/浏览视频等)需要这些组才能渲染与访问设备
+for _g in video audio render input netdev; do
+    if getent group "${_g}" >/dev/null 2>&1; then
+        usermod -aG "${_g}" "${KIOSK_USER}" 2>/dev/null || true
+    fi
+done
+# 家目录与 .config 属主: root 拥有的 .config 会让桌面会话初始化失败(黑屏的常见原因)
+chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}" 2>/dev/null || true
+install -d -o "${KIOSK_USER}" -g "${KIOSK_USER}" "${KIOSK_HOME}/.config" 2>/dev/null \
+    || install -d "${KIOSK_HOME}/.config"
+chown -R "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.config" 2>/dev/null || true
+
 # STARTX 变体: 不用 lightdm(部分瘦客户机有问题), getty 在 tty1 自动登录 -> startx
 # -> 停在终端, 手动输入 vdi 才连虚拟机 / stops at a shell; type `vdi` to enter the VM
 say "清理旧 lightdm 自启(如有)..." "Removing previous lightdm autostart (if any)..."
@@ -495,10 +514,15 @@ systemctl enable getty@tty1 2>/dev/null || true
 # 2) tty1 登录后自动 startx / start X automatically after tty1 login
 cat > "${KIOSK_HOME}/.bash_profile" <<EOF
 # PVE-VDIClient kiosk (deploy_kiosk_startx.sh)
-# 仅 tty1 且无 DISPLAY 时进 X, 退出 startx 后 getty 会重新拉起(自愈循环)
+# 仅 tty1 且无 DISPLAY 时进 X; startx 退出后 sleep 3 再交给 getty 重新拉起,
+# 避免 startx 立即失败导致疯狂闪屏(不用 exec, 让控制权回到外壳)
 if [ -z "\$DISPLAY" ] && [ "\$(tty 2>/dev/null)" = "/dev/tty1" ] \\
    && command -v startx >/dev/null 2>&1; then
-    exec startx
+    # 清理上次异常退出残留的 X 锁, 否则报 "Server is already active for display 0"
+    [ -w /tmp ] && rm -f /tmp/.X0-lock 2>/dev/null
+    [ -f "\$HOME/.Xauthority" ] && chmod 600 "\$HOME/.Xauthority" 2>/dev/null
+    startx
+    sleep 3
 fi
 EOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.bash_profile"
@@ -612,26 +636,77 @@ if command -v gio >/dev/null 2>&1; then
         || say "GNOME 系桌面首次双击若提示不受信任: 右键 -> 允许启动(仅一次)" \
                "GNOME desktops may ask to trust the launcher once (right-click -> Allow Launching)"
 fi
-ok "桌面图标已生成: ${DESK_FILE}" "Desktop launcher created"
+# 双目录投放: 不同桌面壳读的目录不一样(中文 ~/桌面 vs ~/Desktop), 都放一份确保能看见
+for _dd in "${KIOSK_HOME}/桌面" "${KIOSK_HOME}/Desktop"; do
+    [ "${_dd}" = "${DESKTOP_DIR}" ] && continue
+    install -d "${_dd}"
+    cp -f "${DESK_FILE}" "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    sed -i 's/\r$//' "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    chmod 755 "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    chown "${KIOSK_USER}:${KIOSK_USER}" "${_dd}/教学桌面.desktop" 2>/dev/null || true
+    chown "${KIOSK_USER}:${KIOSK_USER}" "${_dd}" 2>/dev/null || true
+done
+ok "桌面图标已生成: ${DESK_FILE} (+另一桌面目录副本)" \
+   "Desktop launcher created (plus a copy in the alternate desktop dir)"
 
-# 5) .xinitrc: 有桌面环境则起桌面(图标落在真桌面), 否则降级为图标层+终端
-#    关键: 不能无条件 exec xterm, 否则会劫持 startx 把可视化桌面顶掉
-cat > "${KIOSK_HOME}/.xinitrc" <<EOF
+# 5) .xinitrc: 逐级尝试桌面, 全失败则降级为图标层+终端 —— 绝不留在黑屏+鼠标
+#    踩过的坑:
+#      a) exec /etc/X11/Xsession 会替换进程, Xsession 失败后进程即结束, 降级逻辑永远不执行
+#      b) 从未装过显示管理器的机器上 /etc/X11/Xsession 找不到 session-manager, 直接退出
+#      c) .Xauthority 权限错、/tmp/.X0-lock 残留都会让客户端连不上 X(看起来就是黑屏+鼠标)
+cat > "${KIOSK_HOME}/.xinitrc" <<'XINITEOF'
 #!/bin/sh
 # PVE-VDIClient STARTX kiosk (deploy_kiosk_startx.sh)
-# 桌面环境优先: 有 xsessions 就走 Debian 默认会话(图标显示在真桌面上)
-if ls /usr/share/xsessions/*.desktop >/dev/null 2>&1; then
-    exec /etc/X11/Xsession
+# 所有启动动作写入 ~/xinit.log, 黑屏时先看它
+LOG="$HOME/xinit.log"
+echo "=== xinitrc $(date '+%F %T') ===" >>"$LOG" 2>&1
+# 日志重定向失败(如 $HOME 只读)时不要因此中断整个会话
+if : >>"$LOG" 2>/dev/null; then exec >>"$LOG" 2>&1; fi
+
+# X 认证文件权限修正(权限错会让 GUI 客户端连不上 X)
+[ -f "$HOME/.Xauthority" ] && chmod 600 "$HOME/.Xauthority" 2>/dev/null
+
+# 会话总线: 桌面环境(DDE/GNOME/xfce)多数依赖它
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then
+    eval "$(dbus-launch --sh-syntax)"
+    echo "dbus: ${DBUS_SESSION_BUS_ADDRESS:-failed}"
 fi
-# --- 以下仅在没有桌面环境时执行(纯 X + 图标层 + 终端) ---
-if command -v dbus-launch >/dev/null 2>&1; then
-    eval "\$(dbus-launch --sh-syntax)"
+
+# 1) Debian 标准会话(Ysession 只在前台跑, 返回即失败, 继续往下走)
+if [ -x /etc/X11/Xsession ]; then
+    echo "try: /etc/X11/Xsession"
+    /etc/X11/Xsession
+    echo "Xsession returned (failed), falling through"
 fi
-command -v openbox >/dev/null 2>&1 && openbox &
-command -v pcmanfm >/dev/null 2>&1 && pcmanfm --desktop >/dev/null 2>&1 &
-exec xterm -fa Monospace -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \\
-    -e bash --rcfile ${KIOSK_HOME}/.vdi-shellrc -i
-EOF
+
+# 2) 逐个尝试 xsessions 里登记的会话(按 Exec 字段)
+for d in /usr/share/xsessions/*.desktop; do
+    [ -e "$d" ] || continue
+    cmd=$(sed -n 's/^Exec=//p' "$d" | head -n1 | sed 's/%[UuFfick]//g')
+    [ -n "$cmd" ] || continue
+    set -- $cmd
+    [ -n "${1:-}" ] || continue
+    if command -v "$1" >/dev/null 2>&1; then
+        echo "try session: $cmd (from $d)"
+        "$@"
+        echo "session exited: $cmd (rc=$?)"
+    else
+        echo "skip session: $1 not installed (from $d)"
+    fi
+done
+
+# 3) 兜底: 窗口管理器 + 桌面图标层 + 终端, 保证有可操作的画面
+echo "fallback: wm + desktop icons + xterm"
+for wm in openbox icewm fluxbox twm; do
+    if command -v "$wm" >/dev/null 2>&1; then echo "wm: $wm"; "$wm" & break; fi
+done
+if command -v pcmanfm >/dev/null 2>&1; then
+    echo "icons: pcmanfm --desktop"
+    pcmanfm --desktop >>"$LOG" 2>&1 &
+fi
+exec xterm -fa Monospace -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \
+    -e bash --rcfile "$HOME/.vdi-shellrc" -i
+XINITEOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
 chmod +x "${KIOSK_HOME}/.xinitrc"
 # 防 CRLF 污染: shebang 若变 "#!/bin/sh\r" 会直接执行失败
@@ -999,6 +1074,36 @@ else
 fi
 
 # 9) 桌面路线判定(有桌面 -> 走桌面; 无 -> 降级终端)
+# 家目录与服务属主: root 拥有时桌面会话初始化会失败(黑屏常见原因)
+_own=$(stat -c '%U' "${KIOSK_HOME}" 2>/dev/null || echo "?")
+if [ "${_own}" = "${KIOSK_USER}" ]; then
+    chk_ok "家目录属主正确 (${KIOSK_USER})"
+else
+    chk_bad "家目录属主为 ${_own}, 桌面会起不来" "chown -R ${KIOSK_USER}:${KIOSK_USER} ${KIOSK_HOME}"
+fi
+if [ -d "${KIOSK_HOME}/.config" ]; then
+    _cown=$(stat -c '%U' "${KIOSK_HOME}/.config" 2>/dev/null || echo "?")
+    if [ "${_cown}" = "${KIOSK_USER}" ]; then
+        chk_ok ".config 属主正确"
+    else
+        chk_bad ".config 属主为 ${_cown}, 桌面配置无法写入→黑屏" \
+                "chown -R ${KIOSK_USER}:${KIOSK_USER} ${KIOSK_HOME}/.config"
+    fi
+fi
+_gmiss=""
+for _g in video audio render; do
+    if getent group "${_g}" >/dev/null 2>&1 \
+       && ! id -nG "${KIOSK_USER}" 2>/dev/null | tr ' ' '\n' | grep -qx "${_g}"; then
+        _gmiss="${_gmiss} ${_g}"
+    fi
+done
+if [ -z "${_gmiss}" ]; then
+    chk_ok "硬件组已加入 (video/audio/render)"
+else
+    chk_warn "未加入组:${_gmiss} (可能影响渲染/音视频)" \
+             "usermod -aG video,audio,render ${KIOSK_USER} 然后重启"
+fi
+
 # 注意: 不用 ls|wc 取数量 —— 无匹配时 ls 返回非零, 在 set -euo pipefail 下会中断整个自检
 XSESS=0
 for _xs in /usr/share/xsessions/*.desktop; do
@@ -1006,9 +1111,16 @@ for _xs in /usr/share/xsessions/*.desktop; do
 done
 if [ "${XSESS}" -gt 0 ]; then
     chk_ok "检测到 ${XSESS} 个桌面会话, startx 将进入系统桌面"
-    grep -q 'exec /etc/X11/Xsession' "${KIOSK_HOME}/.xinitrc" \
-        && chk_ok ".xinitrc 会交给系统桌面会话" \
-        || chk_bad ".xinitrc 未指向系统桌面会话, 会顶掉桌面" "重跑本脚本"
+    for _xs in /usr/share/xsessions/*.desktop; do
+        _name=$(sed -n 's/^Name=//p' "${_xs}" | head -n1)
+        _exec=$(sed -n 's/^Exec=//p' "${_xs}" | head -n1 | sed 's/%[UuFfick]//g' | awk '{print $1}')
+        if [ -n "${_exec}" ] && command -v "${_exec}" >/dev/null 2>&1; then
+            chk_ok "会话可用: ${_name:-$(basename "${_xs}")} -> ${_exec}"
+        else
+            chk_warn "会话 ${_name:-$(basename "${_xs}")} 的启动程序缺失: ${_exec:-未知}" \
+                     "装回对应桌面包, 或删掉该 .desktop; .xinitrc 会自动跳过并降级"
+        fi
+    done
 else
     chk_warn "未检测到桌面会话, 将降级为图标层+终端" "如需桌面: apt install -y xfce4 或 dde"
     for pkg in xterm pcmanfm; do
@@ -1016,6 +1128,15 @@ else
             && chk_ok "降级模式依赖就绪: ${pkg}" \
             || chk_bad "降级模式缺 ${pkg}" "apt install -y ${pkg}"
     done
+fi
+# 兜底能力(桌面失败时必须还有画面)
+command -v xterm >/dev/null 2>&1 \
+    && chk_ok "兜底终端 xterm 就绪" \
+    || chk_bad "缺 xterm: 桌面起不来时会黑屏无操作入口" "apt install -y xterm"
+if grep -q 'fallback: wm + desktop icons + xterm' "${KIOSK_HOME}/.xinitrc" 2>/dev/null; then
+    chk_ok ".xinitrc 含降级链 (桌面失败自动落到图标层+终端)"
+else
+    chk_bad ".xinitrc 缺少降级链, 桌面失败会黑屏" "重跑本脚本"
 fi
 
 # 10) 桌面图标
@@ -1120,4 +1241,7 @@ echo "    桌面双击 点我关机.sh = 瘦客户机弹出双语读秒(10秒)�
 echo "    另: remote-viewer 退出(kiosk 断开)也会触发同一读秒关机"
 echo " 6. 客户端日志/client log:"
 echo "    tail -50 ${KIOSK_HOME}/vdiclient.log"
+echo " 7. 图形会话日志/graphical session log (黑屏先看这个):"
+echo "    cat ${KIOSK_HOME}/xinit.log"
+echo "    切到字符终端: Ctrl+Alt+F3 -> 登录 ${KIOSK_USER} -> 看日志; 强制退出 X: pkill Xorg"
 echo "============================================================"
