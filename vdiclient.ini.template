@@ -1,6 +1,6 @@
 # =====================================================================
 # PVE-VDIClient 配置文件模板 (Debian 13 瘦客户机 Kiosk 场景)
-# 由 deploy_kiosk.sh 自动生成, 部署后请修改标注 <必改> 的字段
+# 由 deploy_kiosk.sh / deploy_kiosk_startx.sh 自动生成, 部署后请修改标注 <必改> 的字段
 # =====================================================================
 
 [General]
@@ -18,7 +18,8 @@ kiosk = True
 fullscreen = True
 # 连接虚拟机时 remote-viewer 是否以 kiosk 方式启动 (禁用后可退出全屏查看窗口)
 # 调试阶段建议临时改为 False, 便于按 Ctrl+Alt+Shift+F11 退出全屏
-viewer_kiosk = True
+# 正式运行建议 True(防用户退出); 调试时 False 可露出顶部菜单
+viewer_kiosk = False
 # 连接前显示生成的 SPICE ini 文件 (调试 USB 参数是否正确写入时改为 True)
 inidebug = False
 # 列出哪些类型的客户机: both / lxc / qemu

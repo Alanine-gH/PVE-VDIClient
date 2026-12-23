@@ -1,113 +1,97 @@
-# PVE VDI Client
+# PVE VDI Client — Debian 瘦客户机 Kiosk
 
-This project's focus is to create a simple VDI client intended for mass deployment. This VDI client connects directly to Proxmox VE and allows users to connect (via Spice) to any VMs they have permission to access.
+把一台 Debian 13 精简机变成 PVE 虚拟机瘦客户机：开机自动登录、进入 SPICE 桌面、U 盘插入即重定向、客户机内一键断开并关闭瘦客户机。
 
-Defining multiple Proxmox clusters is possible and can allow end users to easily select which 'server group' they wish to connect to:
-
-![Login Screen](screenshots/login.png)
-
-![Login Screen with OTP](screenshots/login-totp.png)
+上游 / Upstream: [joshpatten/PVE-VDIClient](https://github.com/joshpatten/PVE-VDIClient) · Apache-2.0
 
 ![VDI View](screenshots/vdiview.png)
 
-## Configuration File
+## 目录结构 / Layout
 
-PVE VDI Client **REQUIRES** a configuration file to function. The client searches for this file in the following locations unless overridden with [command line options](#command-line-usage):
+| 文件 | 作用 |
+|---|---|
+| `vdiclient.py` | 主程序：登录 → VM 列表 → 拉起 remote-viewer（跨平台 GUI） |
+| `deploy_kiosk.sh` | 部署 A：lightdm 自动登录，开机直接进 VM |
+| `deploy_kiosk_startx.sh` | 部署 B：不用显示管理器，getty 自登录 + startx，终端敲 `vdi` 进 VM |
+| `poweroff_watchdog.py` | 瘦客户机看门狗：收到关机请求或会话断开 → 双语读秒 10 秒 → 关机（ESC 取消） |
+| `shutdown.desktop` | 拷到**客户机桌面**的一键关机启动器 |
+| `vdiclient.ini.template` | 配置模板（中文注释） |
+| `screenshots/` `vdiclient.png` `vdiicon.ico` | 截图与图标 |
 
-* Windows
-    * %APPDATA%\VDIClient\vdiclient.ini
-    * %PROGRAMFILES%\VDIClient\vdiclient.ini
-* Linux
-    * ~/.config/VDIClient/vdiclient.ini
-    * /etc/vdiclient/vdiclient.ini
-    * /usr/local/etc/vdiclient/vdiclient.ini
+## 部署 / Deploy
 
-Please refer to [vdiclient.ini.example](https://github.com/joshpatten/PVE-VDIClient/blob/main/vdiclient.ini.example) for all available config file options
+两个脚本**二选一**，均幂等（可重复运行）。
 
-If you encounter any issues feel free to submit an issue report.
+| 场景 | 命令 |
+|---|---|
+| 常规：lightdm 自动登录，开机即进 VM | `sudo bash deploy_kiosk.sh` |
+| 部分机器 lightdm 起不来：无显示管理器，手动进 VM | `sudo bash deploy_kiosk_startx.sh` |
 
-## Proxmox Permission Requirements
+首次运行交互 6 项（PVE IP、端口、用户、Token 名、Token 值、VMID），重跑自动读取现有 ini 免重输。
 
-Users that are accessing VDI instances need to have the following permissions assigned for each VM they access:
+```bash
+# 免交互 / unattended
+PVE_IP=192.168.1.10 PVE_PORT=8006 PVE_USER=root \
+TOKEN_NAME=vdi TOKEN_VALUE=xxxx AUTO_VMID=100 \
+sudo bash deploy_kiosk.sh
+```
 
-* VM.PowerMgmt
-* VM.Console
-* VM.Audit
+部署脚本自动完成：系统依赖 → venv + pip 七源回退 → 生成并校验 ini（损坏自动备份重生成）→ 探测并改写 SPICE Proxy → USB udev `0666` → 开机自启 → SSH 密钥 + sudoers（仅放行 poweroff）→ 经 PVE guest agent 把断开文件推入客户机。
 
-## Command Line Usage
+## 前置条件 / Prerequisites
 
-No command line options are required for default behavior. The following command line options are available:
+| 位置 | 要求 |
+|---|---|
+| PVE | API Token 权限：`VM.Audit` `VM.Console` `VM.PowerMgmt`；创建 Token 时取消「特权分离」 |
+| VM | 显示器设为 `SPICE (qxl)` |
+| VM | 选项 → **QEMU Guest Agent** 勾选「使用 QEMU Guest Agent」 |
+| VM | 客户机内 `sudo apt install qemu-guest-agent spice-vdagent` 并 enable |
+| VM | 勾选 Agent 后必须**关机再启动**（VM 内 reboot 无效），否则 `/dev/virtio-ports/org.qemu.guest_agent.0` 不出现 |
+| PVE | USB 直通：VM 硬件 → 添加 → USB 设备 → 勾 usb3 |
 
-    usage: vdiclient.py [-h] [--list_themes] [--config_type {file,http}] [--config_location CONFIG_LOCATION]
-                        [--config_username CONFIG_USERNAME] [--config_password CONFIG_PASSWORD] [--ignore_ssl]
-    
-    Proxmox VDI Client
-    
-    options:
-      -h, --help            show this help message and exit
-      --list_themes         List all available themes
-      --config_type {file,http}
-                            Select config type (default: file)
-      --config_location CONFIG_LOCATION
-                            Specify the config location (default: search for config file)
-      --config_username CONFIG_USERNAME
-                            HTTP basic authentication username (default: None)
-      --config_password CONFIG_PASSWORD
-                            HTTP basic authentication password (default: None)
-      --ignore_ssl          HTTPS ignore SSL certificate errors (default: False)
+## 一键关机 / One-click poweroff
 
-If `--config_type http` is selected, pass the URL in the `--config_location` parameter
+SPICE 通道不经过客户机网卡，客户机无法直接断开连接，因此走反向通道：
 
-## Windows Installation
+1. 客户机内双击 `shutdown.desktop`（等效于 `touch /tmp/vdi-poweroff-request`）
+2. 瘦客户机看门狗 ≤3 秒读到标记 → 弹出中英双语读秒窗（10 秒）
+3. 按 **ESC** 取消；倒计时结束自动关机瘦客户机，VM 继续运行
 
-You **MUST** install virt-viewer prior to using PVE VDI client, you may download it from the [official Virtual Machine Manager](https://virt-manager.org/download.html) site.
+`shutdown.desktop` 拷到 deepin 桌面后需 `chmod +x`；`Icon=` 可改为自定义图标绝对路径。
+`remote-viewer` 退出（会话断开）也会触发同一读秒流程。
 
-Please visit the [releases](https://github.com/joshpatten/PVE-VDIClient/releases) section to download a prebuilt MSI package
+## 配置 / Config
 
-If you need to customize the installation, such as to sign the executable and MSI, you may download and install the [legacy WIX 3.14 toolset](https://github.com/wixtoolset/wix3/releases) and use the build_vdiclient.bat file to build a new MSI.
+完整注释见 `vdiclient.ini.template`。关键项：
 
-you will need to download the latest Python 3.14 release, and run the following commands to install the necessary packages:
+| 段 | 键 | 说明 |
+|---|---|---|
+| `[General]` | `kiosk` | 隐藏关闭按钮（瘦客户机建议 `True`） |
+| | `viewer_kiosk` | `True` 隐藏 remote-viewer 顶部菜单；调试设 `False` |
+| | `inidebug` | 连接前显示 SPICE ini，排查 USB 参数是否写入 |
+| | `guest_type` | `both` / `qemu` / `lxc` |
+| `[Hosts.PVE]` | `hostpool` | JSON：`"IP" : 端口`，注意保留缩进 |
+| | `auth_backend` `user` `token_name` `token_value` | `user` 只写 `root`，realm 由程序拼接 |
+| | `auto_vmid` | 开机自动连接的 VMID |
+| `[SpiceProxyRedirect]` | `代理:3128 = PVE_IP:3128` | 部署时自动探测写入 |
+| `[AgentPush]` | 三个路径 | 断开文件的推送源，部署时自动写入 |
+| `[AdditionalParameters]` | `enable-usbredir` / `enable-usb-autoshare` | USB 重定向；布尔值自动转 `0/1`（vv 文件格式要求） |
 
-    requirements.bat
+命令行：`vdiclient.py --config_location /opt/PVE-VDIClient/vdiclient.ini`，另支持 `--list_themes` `--config_type http` `--ignore_ssl`。
 
-After installing requirements make any changes you need and run the MSI build script:
+## 排障 / Troubleshooting
 
-    build_vdiclient.bat
+| 现象 | 处理 |
+|---|---|
+| `No parsable sections in ...ini` | ini 为空或损坏。先 `df -h /opt` 查磁盘，再 `sudo rm /opt/PVE-VDIClient/vdiclient.ini` 重跑部署 |
+| 部署报 `qemu-guest-agent 不可用 (HTTP 500)` | PVE 未勾 Agent 开关，或客户机内服务未启动；勾选后**冷启动** VM |
+| `A dependency job for qemu-guest-agent.service failed` | `ls /dev/virtio-ports/` 缺 `org.qemu.guest_agent.0` → 冷启动 VM |
+| 客户机内 `ssh: connect to host ... port 22: timed out` | 已改用标记文件方案，不再需要客户机→瘦客户机 SSH；确认看门狗在运行 |
+| USB 插入无反应 | 设 `inidebug = True` 检查生成的 ini 是否含 usb 参数；确认 VM 勾了 usb3 |
+| startx 变体终端收不到键盘 | 无窗口管理器所致；装 `openbox` 并改 `.xinitrc` 为 `exec openbox-session` |
 
-## Linux Installation
+日志：瘦客户机 `~/vdiclient.log`、`~/watchdog.log`。
 
-Run the following commands on a Debian/Ubuntu Linux system to install the appropriate prerequisites
+## 许可 / License
 
-    apt install python3-pip python3-tk virt-viewer git
-    git clone https://github.com/joshpatten/PVE-VDIClient.git
-    cd ./PVE-VDIClient/
-    chmod +x requirements.sh
-    ./requirements.sh
-    cp vdiclient.py /usr/local/bin
-    chmod +x /usr/local/bin/vdiclient.py
-
-## Fedora/CentOS/RHEL Installation
-
-Run the following commands on a Debian/Ubuntu Linux system to install the appropriate prerequisites
-
-    dnf install python3-pip python3-tkinter virt-viewer git
-    git clone https://github.com/joshpatten/PVE-VDIClient.git
-    cd ./PVE-VDIClient/
-    chmod +x requirements.sh
-    ./requirements.sh
-    cp vdiclient.py /usr/local/bin
-    chmod +x /usr/local/bin/vdiclient.py
-
-## Build Debian/Ubuntu Linux Binary
-
-Run the following commands if you wish to build a binary on a Debian/Ubuntu Linux system
-
-    apt install python3-pip python3-tk virt-viewr git
-    git clone https://github.com/joshpatten/PVE-VDIClient.git
-    cd ./PVE-VDIClient/
-    chmod +x requirements.sh
-    ./requirements.sh
-    pip3 install pyinstaller
-    pyinstaller --onefile --noconsole --noconfirm --hidden-import proxmoxer.backends --hidden-import proxmoxer.backends.https --hidden-import proxmoxer.backends.https.AuthenticationError --hidden-import proxmoxer.core --hidden-import proxmoxer.core.ResourceException --hidden-import subprocess.TimeoutExpired --hidden-import subprocess.CalledProcessError --hidden-import requests.exceptions --hidden-import requests.exceptions.ReadTimeout --hidden-import requests.exceptions.ConnectTimeout --hidden-import requests.exceptions.RequestException vdiclient.py
-
-Once pyinstaller has finished your binary will be located in dist/vdiclient
+Apache-2.0，见 `LICENSE`。基于 joshpatten/PVE-VDIClient 修改。

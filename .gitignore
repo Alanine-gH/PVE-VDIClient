@@ -5,6 +5,10 @@
 /dist/*.wxs
 /dist/*.wixpdb
 **/__pycache__
+*.pyc
+# IDE 状态(可再生, 不入库)
+.vs/
+.idea/
 vdiclient.spec
 /temp/
 /AI对话/
