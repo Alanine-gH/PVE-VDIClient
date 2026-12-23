@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================
 # deploy_kiosk.sh — PVE-VDIClient 一键部署 (Debian 13 瘦客户机; 客户机 VM: Windows / Linux deepin)
-# 两种部署模式 / two modes (--mode=lightdm|startx; 不带参数则交互选择):
+# 两种部署模式 / two modes (运行时询问, 无需任何参数):
 #   lightdm  自动登录后直接进入虚拟机 (零交互, 适合公共机)
 #   startx   自登录到桌面, 点[教学桌面]图标或敲 vdi 再进虚拟机 (可维护, 便于排错)
 #   lightdm: autologin then straight into the VM.
@@ -11,10 +11,12 @@
 #   sudo apt install -y git
 #   git clone https://github.com/Alanine-gH/PVE-VDIClient.git
 #   cd PVE-VDIClient && sudo bash deploy_kiosk.sh
-# 交互 6 项 / 6 interactive inputs, 其余全自动 / everything else automated
-# 免交互 / unattended:
-#   PVE_IP=... PVE_PORT=8006 PVE_USER=root TOKEN_NAME=vdi \
-#   TOKEN_VALUE=xxx AUTO_VMID=100 sudo bash deploy_kiosk.sh --mode=lightdm
+# 交互 / interactive prompts (每次运行都会问, 不接受命令行参数或环境变量):
+#   1) 部署模式 lightdm / startx
+#   2) PVE IP、端口、认证后端、用户名、Token 名、Token 值、auto_vmid
+#   3) 运行 Kiosk 的普通用户名
+# 若已有 vdiclient.ini, 连接信息自动读入并跳过第 2 组; 是否重建 ini 会单独询问
+# No CLI args and no env vars: every choice is a runtime prompt.
 # 幂等 / idempotent, 可重复运行 / safe to re-run
 # =============================================================
 set -euo pipefail
@@ -57,48 +59,32 @@ fi
 # ---------- 1.5 部署模式 / deploy mode ----------
 # lightdm = 自动登录后直接进入虚拟机(零交互, 适合公共机)
 # startx  = 自登录到桌面, 双击[教学桌面]图标或敲 vdi 再进虚拟机(可维护)
-MODE="${MODE:-}"
-if [ -z "${MODE}" ]; then
-    for _a in "$@"; do
-        case "${_a}" in
-            --mode=*) MODE="${_a#*=}" ;;
-        esac
-    done
-fi
-case "${MODE}" in
-    lightdm|startx) ;;
-    *)
-        if [ -t 0 ]; then
+# 不接受任何命令行参数: 模式每次运行都问
+MODE=""
+if [ -t 0 ]; then
             echo ""
             echo "=============================================="
             echo " 请选择部署模式 / choose deploy mode"
             echo "  1) lightdm  自动登录 -> 直接进入虚拟机 (零交互)"
             echo "  2) startx   进入桌面 -> 点[教学桌面]或敲 vdi 再进虚拟机 (可维护)"
             echo "=============================================="
-            while :; do
-                read -r -p "$(echo -e "${C_B}?${C_N} 选择/select [1/2, 默认 2]: ")" _m
-                case "${_m:-2}" in
-                    1|lightdm) MODE="lightdm"; break ;;
-                    2|startx)  MODE="startx";  break ;;
-                    *) warn "请输入 1 或 2" "enter 1 or 2" ;;
-                esac
-            done
-        else
-            MODE="startx"
-            warn "非交互运行, 默认 startx 模式 (可用 --mode=lightdm 指定)" \
-                 "non-interactive: defaulting to startx (use --mode=lightdm)"
-        fi
-        ;;
-esac
+    while :; do
+        read -r -p "$(echo -e "${C_B}?${C_N} 选择/select [1/2, 默认 2]: ")" _m
+        case "${_m:-2}" in
+            1|lightdm) MODE="lightdm"; break ;;
+            2|startx)  MODE="startx";  break ;;
+            *) warn "请输入 1 或 2" "enter 1 or 2" ;;
+        esac
+    done
+else
+    MODE="startx"
+    warn "非交互运行(stdin 不是终端), 默认 startx 模式" \
+         "non-interactive: defaulting to startx"
+fi
 say "部署模式/deploy mode: ${MODE}" "Deploy mode: ${MODE}"
 # ---------- 2. 输入(已有配置自动读取 / re-run reads existing ini) ----------
 ask() { # ask 变量 提示(双语) 默认 是否必填
     local __var="$1" __msg="$2" __def="${3:-}" __req="${4:-y}" __in=""
-    if [ -n "${!__var:-}" ]; then
-        eval "__val=\"\${${__var}}\""
-        ok "${__msg} = ${__val}" "(from env)"
-        return 0
-    fi
     while :; do
         if [ -n "$__def" ]; then
             read -r -p "$(echo -e "${C_B}?${C_N} ${__msg} [${__def}]: ")" __in
@@ -114,7 +100,7 @@ ask() { # ask 变量 提示(双语) 默认 是否必填
 
 CONFIG_FILE="${APP_DIR}/vdiclient.ini"
 CONFIG_EXISTS=""
-if [ -f "${CONFIG_FILE}" ] && [ -z "${PVE_IP:-}" ]; then
+if [ -f "${CONFIG_FILE}" ]; then
     say "检测到已有配置, 自动读取连接参数..." \
         "Existing config found, reading connection params..."
     mapfile -t _INI < <(python3 - "${CONFIG_FILE}" <<'PYEOF'
@@ -185,11 +171,6 @@ rm -f /tmp/.X0-lock 2>/dev/null || true
 # 网络不通时后续所有 API 调用都会超时, 这里提前判定并给出排查方向
 say "预检 PVE 连通性 ${PVE_IP}:${PVE_PORT} ..." \
     "Preflight PVE connectivity ${PVE_IP}:${PVE_PORT} ..."
-if [ "${SKIP_NET_CHECK:-0}" = "1" ]; then
-    warn "SKIP_NET_CHECK=1: 跳过连通性预检 (网络稍后再排)" \
-         "SKIP_NET_CHECK=1: connectivity preflight skipped"
-    NET_RES="SKIP|skipped"
-else
 NET_RES=$(python3 - "${PVE_IP}" "${PVE_PORT}" <<'PYEOF'
 import socket, ssl, sys
 ip, port = sys.argv[1], int(sys.argv[2])
@@ -212,10 +193,7 @@ except Exception as e:
     print(f"TLS|{type(e).__name__}: {e}")
 PYEOF
 ) || NET_RES=""
-fi
 case "${NET_RES%%|*}" in
-    SKIP)
-        : ;;
     OK)
         ok "PVE 连通性正常 (TCP + TLS 握手)" "PVE reachable (TCP + TLS handshake)" ;;
     TIMEOUT|REFUSED)
@@ -274,7 +252,7 @@ PYEOF
 fi
 # 已有有效配置时: 询问是否覆盖重新生成(用已读取的参数重建规范 ini)
 # offer to regenerate a valid ini from the already-loaded values
-REGEN_INI="${REGEN_INI:-0}"
+REGEN_INI=0   # 仅由运行时询问决定, 不接受环境变量
 if [ "${INI_VALID}" = "1" ] && [ -f "${CONFIG_FILE}" ]; then
     INI_COMPLETE=0
     python3 - "${CONFIG_FILE}" <<'PYEOF' && INI_COMPLETE=1
@@ -299,14 +277,12 @@ PYEOF
         warn "已有配置文件但信息不完整(缺 hostpool/user/token/auto_vmid 等)" \
              "Existing config is incomplete (hostpool/user/token/auto_vmid missing)"
     fi
-    if [ "${REGEN_INI}" = "1" ]; then
-        say "REGEN_INI=1, 覆盖重新生成" "REGEN_INI=1, will regenerate"
-    elif [ -t 0 ]; then
+    if [ -t 0 ]; then
         read -r -p "$(echo -e "${C_B}?${C_N} 保留现有配置还是覆盖重新生成? K=保留 / R=重新生成 [K]: ")" _rg
         case "${_rg}" in [Rr]*) REGEN_INI=1 ;; *) REGEN_INI=0 ;; esac
     else
-        warn "非交互运行, 默认保留现有配置(如需重建: REGEN_INI=1)" \
-             "Non-interactive, keeping the existing config (set REGEN_INI=1 to rebuild)"
+        warn "非交互运行(stdin 不是终端), 默认保留现有配置" \
+             "non-interactive: keeping the existing config"
     fi
     if [ "${REGEN_INI}" = "1" ]; then
         cp -p "${CONFIG_FILE}" "${CONFIG_FILE}.bak.$(date +%s)"
@@ -505,11 +481,9 @@ warn "MODE=0666 允许所有用户访问 USB 设备(瘦客户机可接受)" \
 
 # ---------- 7. 开机自启 / boot autostart ----------
 say "配置开机自启..." "Configuring boot autostart..."
-if [ -n "${KIOSK_USER:-}" ]; then
-    ok "Kiosk 用户 = ${KIOSK_USER}" "(from env)"
-else
-    ask KIOSK_USER "运行 Kiosk 的普通用户名(回车=自动创建 kiosk) | kiosk username (Enter=auto-create)" "" "n"
-fi
+# 默认值取系统里第一个普通用户(重跑时回车即用), 没有则自动创建 kiosk
+_DEF_USER=$(getent passwd 2>/dev/null | awk -F: '$3>=1000 && $3<65534 && $7!~/nologin|false/ {print $1; exit}') || true
+ask KIOSK_USER "运行 Kiosk 的普通用户名(回车=上面默认值或新建 kiosk) | kiosk username (Enter=default or create kiosk)" "${_DEF_USER}" "n"
 if [ -z "${KIOSK_USER:-}" ] || [ "${KIOSK_USER}" = "root" ]; then
     KIOSK_USER="kiosk"
     warn "root 不能自动登录, 已改用 kiosk" "root cannot autologin, using kiosk"
@@ -625,7 +599,7 @@ systemctl enable getty@tty1 2>/dev/null || true
 
 # 2) tty1 登录后自动 startx / start X automatically after tty1 login
 cat > "${KIOSK_HOME}/.bash_profile" <<EOF
-# PVE-VDIClient kiosk (deploy_kiosk_startx.sh)
+# PVE-VDIClient kiosk (deploy_kiosk.sh, startx mode)
 # 仅 tty1 且无 DISPLAY 时进 X; startx 退出后 sleep 3 再交给 getty 重新拉起,
 # 避免 startx 立即失败导致疯狂闪屏(不用 exec, 让控制权回到外壳)
 if [ -z "\$DISPLAY" ] && [ "\$(tty 2>/dev/null)" = "/dev/tty1" ] \\
@@ -641,7 +615,7 @@ chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.bash_profile"
 
 # 3) 终端欢迎提示 + 输入 vdi 连接 / shell banner, type vdi to connect
 cat > "${KIOSK_HOME}/.vdi-shellrc" <<'SHELLRC'
-# PVE-VDIClient kiosk shell (deploy_kiosk_startx.sh)
+# PVE-VDIClient kiosk shell (deploy_kiosk.sh, startx mode)
 export PS1='\n[\u@\h] 输入 vdi 连接虚拟机 / type vdi to enter the VM\n\$ '
 echo ""
 echo "=================================================="
@@ -768,7 +742,7 @@ ok "桌面图标已生成: ${DESK_FILE} (+另一桌面目录副本)" \
 #      c) .Xauthority 权限错、/tmp/.X0-lock 残留都会让客户端连不上 X(看起来就是黑屏+鼠标)
 cat > "${KIOSK_HOME}/.xinitrc" <<'XINITEOF'
 #!/bin/sh
-# PVE-VDIClient STARTX kiosk (deploy_kiosk_startx.sh)
+# PVE-VDIClient STARTX kiosk (deploy_kiosk.sh, startx mode)
 # 所有启动动作写入 ~/xinit.log, 黑屏时先看它
 LOG="$HOME/xinit.log"
 echo "=== xinitrc $(date '+%F %T') ===" >>"$LOG" 2>&1
@@ -1014,12 +988,14 @@ PYEOF
 # 自检逻辑集中在 selfcheck.sh, 与部署模式无关的部分两模式共用
 say "开始部署自检..." "Running post-deploy self-check..."
 if [ -f "${APP_DIR}/selfcheck.sh" ]; then
-    bash "${APP_DIR}/selfcheck.sh" --mode "${MODE}" --config "${CONFIG_FILE}" --user "${KIOSK_USER}" \
+    SELFCHECK_MODE="${MODE}" SELFCHECK_CONFIG="${CONFIG_FILE}" SELFCHECK_USER="${KIOSK_USER}" \
+        bash "${APP_DIR}/selfcheck.sh" \
         || die "自检未通过, 按上面 fix 提示处理后重跑本脚本" \
                "Self-check failed; apply the fixes above and re-run"
 else
     warn "缺少 ${APP_DIR}/selfcheck.sh, 跳过自检" "selfcheck.sh missing, self-check skipped"
 fi
+
 # ---------- 9. 完成提示 / final hints ----------
 echo ""
 echo "============================================================"

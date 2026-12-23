@@ -1,23 +1,17 @@
 #!/bin/bash
 # =============================================================
 # selfcheck.sh — PVE-VDIClient 部署后自检 / post-deploy self-check
-# 由 deploy_kiosk.sh (双模式) 调用; deploy_kiosk_startx.sh 只是转发壳
+# 由 deploy_kiosk.sh (双模式) 调用, 自身不接受命令行参数(用环境变量传入)
 # 用法 / usage:
-#   sudo bash selfcheck.sh --mode startx|lightdm --config <ini> --user <kiosk用户>
+#   SELFCHECK_MODE=startx|lightdm SELFCHECK_CONFIG=<ini> SELFCHECK_USER=<kiosk用户> bash selfcheck.sh
 # 退出码 / exit: 0 = 无阻塞项, 1 = 有 FAIL
 # 只读: 不修改任何文件, 仅打印结论与修复建议
 # =============================================================
 set -uo pipefail
 
-MODE=""; CONFIG=""; KUSER=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --mode)   MODE="${2:-}";   shift 2 ;;
-        --config) CONFIG="${2:-}"; shift 2 ;;
-        --user)   KUSER="${2:-}";  shift 2 ;;
-        *) shift ;;
-    esac
-done
+MODE="${SELFCHECK_MODE:-startx}"
+CONFIG="${SELFCHECK_CONFIG:-}"
+KUSER="${SELFCHECK_USER:-}"
 [ -n "${MODE}" ] || MODE="startx"
 [ -n "${CONFIG}" ] || CONFIG="/opt/PVE-VDIClient/vdiclient.ini"
 [ -n "${KUSER}" ] || KUSER="kiosk"
