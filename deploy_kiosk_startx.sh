@@ -175,6 +175,49 @@ PYEOF
         rm -f "${CONFIG_FILE}"
     fi
 fi
+# 已有有效配置时: 询问是否覆盖重新生成(用已读取的参数重建规范 ini)
+# offer to regenerate a valid ini from the already-loaded values
+REGEN_INI="${REGEN_INI:-0}"
+if [ "${INI_VALID}" = "1" ] && [ -f "${CONFIG_FILE}" ]; then
+    INI_COMPLETE=0
+    python3 - "${CONFIG_FILE}" <<'PYEOF' && INI_COMPLETE=1
+import sys, json, configparser
+cp = configparser.ConfigParser(delimiters='=')
+cp.read(sys.argv[1])
+good = 'General' in cp and 'Hosts.PVE' in cp
+if good:
+    h = cp['Hosts.PVE']
+    try:
+        json.loads(h['hostpool'])
+    except Exception:
+        good = False
+    for k in ('auth_backend', 'user', 'token_name', 'token_value', 'auto_vmid'):
+        if not str(h.get(k, '')).strip():
+            good = False
+sys.exit(0 if good else 1)
+PYEOF
+    if [ "${INI_COMPLETE}" = "1" ]; then
+        ok "已有配置文件且信息齐全" "Existing config is complete"
+    else
+        warn "已有配置文件但信息不完整(缺 hostpool/user/token/auto_vmid 等)" \
+             "Existing config is incomplete (hostpool/user/token/auto_vmid missing)"
+    fi
+    if [ "${REGEN_INI}" = "1" ]; then
+        say "REGEN_INI=1, 覆盖重新生成" "REGEN_INI=1, will regenerate"
+    elif [ -t 0 ]; then
+        read -r -p "$(echo -e "${C_B}?${C_N} 保留现有配置还是覆盖重新生成? K=保留 / R=重新生成 [K]: ")" _rg
+        case "${_rg}" in [Rr]*) REGEN_INI=1 ;; *) REGEN_INI=0 ;; esac
+    else
+        warn "非交互运行, 默认保留现有配置(如需重建: REGEN_INI=1)" \
+             "Non-interactive, keeping the existing config (set REGEN_INI=1 to rebuild)"
+    fi
+    if [ "${REGEN_INI}" = "1" ]; then
+        cp -p "${CONFIG_FILE}" "${CONFIG_FILE}.bak.$(date +%s)"
+        rm -f "${CONFIG_FILE}"
+        ok "旧配置已备份为 .bak.<时间戳>, 准备重新生成" \
+           "Old config backed up as .bak.<ts>, regenerating"
+    fi
+fi
 if [ -f "${CONFIG_FILE}" ]; then
     warn "ini 已存在, 跳过生成(不覆盖)" \
          "ini exists, generation skipped (no overwrite)"

@@ -29,6 +29,12 @@
 
 首次运行交互 6 项（PVE IP、端口、用户、Token 名、Token 值、VMID），重跑自动读取现有 ini 免重输。
 
+已有有效 ini 时会询问 **保留 / 覆盖重新生成**（`K` 保留，`R` 用已读取的参数重建一份规范 ini，旧文件备份为 `.bak.<时间戳>`）。非交互运行时默认保留；需强制重建：
+
+```bash
+sudo REGEN_INI=1 bash deploy_kiosk.sh
+```
+
 ```bash
 # 免交互 / unattended
 PVE_IP=192.168.1.10 PVE_PORT=8006 PVE_USER=root \
