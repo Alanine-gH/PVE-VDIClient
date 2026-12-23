@@ -128,6 +128,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt update -qq
 apt install -y -qq git python3 python3-venv python3-pip python3-tk \
     virt-viewer xserver-xorg x11-xserver-utils xinit xterm \
+    pcmanfm librsvg2-common dbus-x11 \
     curl openssh-server \
     || die "apt 安装失败" "apt install failed"
 ok "系统依赖完成" "System dependencies done"
@@ -444,8 +445,9 @@ export PS1='\n[\u@\h] 输入 vdi 连接虚拟机 / type vdi to enter the VM\n\$ 
 echo ""
 echo "=================================================="
 echo "  PVE VDI 瘦客户机 / Thin Client"
-echo "  输入 vdi 回车 -> 进入虚拟机"
-echo "  Type vdi + Enter -> enter the virtual machine"
+echo "  点击桌面图标 [教学桌面] -> 进入虚拟机"
+echo "  Click the desktop icon [Teaching Desktop] -> enter the VM"
+echo "  或在本终端输入 vdi 回车 / or type vdi + Enter here"
 echo "=================================================="
 echo ""
 SHELLRC
@@ -475,17 +477,102 @@ exit \$RC
 EOF
 chmod 755 /usr/local/bin/vdi
 
-# 5) .xinitrc: 启动一个终端让用户手动敲命令 / start a terminal for manual input
+# 4.5) 桌面图标: SVG 图标 + 教学桌面.desktop（点击即连虚拟机）
+#     Debian 桌面点击要素: LF 行尾、.desktop 可执行、属主为桌面用户、gio 信任标记
+#     桌面目录随 locale 不同(~/桌面 或 ~/Desktop), 逐个探测
+ICON_DIR="/usr/local/share/icons"
+ICON_FILE="${ICON_DIR}/teaching-desktop.svg"
+install -d "${ICON_DIR}"
+DESKTOP_DIR=""
+for d in "${KIOSK_HOME}/桌面" "${KIOSK_HOME}/Desktop" "${KIOSK_HOME}/desktop"; do
+    if [ -d "$d" ]; then DESKTOP_DIR="$d"; break; fi
+done
+if [ -z "${DESKTOP_DIR}" ]; then
+    # 无既有桌面目录: 优先中文名(与 DDE 一致), 并写 user-dirs 让桌面壳认它
+    DESKTOP_DIR="${KIOSK_HOME}/桌面"
+    install -d "${DESKTOP_DIR}"
+    install -d "${KIOSK_HOME}/.config"
+    if ! grep -q '^XDG_DESKTOP_DIR=' "${KIOSK_HOME}/.config/user-dirs.dirs" 2>/dev/null; then
+        echo 'XDG_DESKTOP_DIR="$HOME/桌面"' >> "${KIOSK_HOME}/.config/user-dirs.dirs"
+        chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.config/user-dirs.dirs" 2>/dev/null || true
+    fi
+fi
+DESK_FILE="${DESKTOP_DIR}/教学桌面.desktop"
+say "桌面目录/desktop dir: ${DESKTOP_DIR}" "Desktop icon target directory"
+
+# 纯矢量图标(莫兰迪低饱和): 显示器 + 板书行 + 播放三角
+cat > "${ICON_FILE}" <<'SVGEOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5B6C6A"/>
+      <stop offset="1" stop-color="#3A4746"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="26" fill="url(#bg)"/>
+  <rect x="17" y="25" width="94" height="61" rx="9" fill="#EDEAE3"/>
+  <rect x="17.5" y="25.5" width="93" height="60" rx="8.5" fill="none" stroke="#C3CCC7" stroke-width="1.5"/>
+  <rect x="28" y="37" width="50" height="5" rx="2.5" fill="#8E9C97"/>
+  <rect x="28" y="49" width="64" height="5" rx="2.5" fill="#AEB9B4"/>
+  <rect x="28" y="61" width="38" height="5" rx="2.5" fill="#AEB9B4"/>
+  <path d="M76 48 L94 58 L76 68 Z" fill="#7FA88F"/>
+  <rect x="56" y="86" width="16" height="9" fill="#C3CCC7"/>
+  <rect x="40" y="95" width="48" height="8" rx="4" fill="#8E9C97"/>
+</svg>
+SVGEOF
+
+cat > "${DESK_FILE}" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=教学桌面
+Name[en]=Teaching Desktop
+Comment=点击连接 PVE 虚拟机 / Click to connect to the PVE VM
+Comment[en]=Click to connect to the PVE virtual machine
+Exec=/usr/local/bin/vdi
+Icon=${ICON_FILE}
+Terminal=false
+StartupNotify=true
+Categories=Education;Network;
+EOF
+
+# Debian/GTK 桌面: 必须可执行 + 标记为可信, 否则双击只弹"不受信任的启动器"
+sed -i 's/\r$//' "${DESK_FILE}" 2>/dev/null || true   # 防 CRLF: XDG 解析不了 \r
+chmod 755 "${DESK_FILE}"
+chown "${KIOSK_USER}:${KIOSK_USER}" "${DESK_FILE}" 2>/dev/null || true
+chown -R "${KIOSK_USER}:${KIOSK_USER}" "${DESKTOP_DIR}" 2>/dev/null || true
+if command -v gio >/dev/null 2>&1; then
+    su - "${KIOSK_USER}" -c "gio set '${DESK_FILE}' metadata::trusted true" 2>/dev/null \
+        || gio set "${DESK_FILE}" metadata::trusted true 2>/dev/null \
+        || say "GNOME 系桌面首次双击若提示不受信任: 右键 -> 允许启动(仅一次)" \
+               "GNOME desktops may ask to trust the launcher once (right-click -> Allow Launching)"
+fi
+ok "桌面图标已生成: ${DESK_FILE}" "Desktop launcher created"
+
+# 5) .xinitrc: 有桌面环境则起桌面(图标落在真桌面), 否则降级为图标层+终端
+#    关键: 不能无条件 exec xterm, 否则会劫持 startx 把可视化桌面顶掉
 cat > "${KIOSK_HOME}/.xinitrc" <<EOF
 #!/bin/sh
-# PVE-VDIClient STARTX kiosk: 不自动连 VM, 只给终端
-exec xterm -fa Monospace -fs 14 -bg black -fg '#7EE787' -geometry 120x32+20+20 \\
+# PVE-VDIClient STARTX kiosk (deploy_kiosk_startx.sh)
+# 桌面环境优先: 有 xsessions 就走 Debian 默认会话(图标显示在真桌面上)
+if ls /usr/share/xsessions/*.desktop >/dev/null 2>&1; then
+    exec /etc/X11/Xsession
+fi
+# --- 以下仅在没有桌面环境时执行(纯 X + 图标层 + 终端) ---
+if command -v dbus-launch >/dev/null 2>&1; then
+    eval "\$(dbus-launch --sh-syntax)"
+fi
+command -v openbox >/dev/null 2>&1 && openbox &
+command -v pcmanfm >/dev/null 2>&1 && pcmanfm --desktop >/dev/null 2>&1 &
+exec xterm -fa Monospace -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \\
     -e bash --rcfile ${KIOSK_HOME}/.vdi-shellrc -i
 EOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
 chmod +x "${KIOSK_HOME}/.xinitrc"
-ok "开机自启完成 (getty 自登录 + startx + 手动 vdi, 用户/user: ${KIOSK_USER})" \
-   "Boot autostart configured (getty autologin + startx; type vdi manually)"
+# 防 CRLF 污染: shebang 若变 "#!/bin/sh\r" 会直接执行失败
+sed -i 's/\r$//' "${KIOSK_HOME}/.xinitrc" 2>/dev/null || true
+ok "开机自启完成 (getty 自登录 + startx + 桌面图标/手动 vdi, 用户/user: ${KIOSK_USER})" \
+   "Boot autostart configured (getty autologin + startx; desktop icon or manual vdi)"
 
 # ---------- 8. 一键断开+瘦客户机关机 / one-click disconnect+poweroff ----------
 # 客户机 VM 可以是 Windows(disconnect.bat) 或 Linux/deepin(disconnect.sh)
@@ -657,7 +744,10 @@ echo " 1. 手动测试/test:"
 echo "    ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}"
 echo " 2. 重启生效/reboot:"
 echo "    sudo reboot   (本变体无 lightdm, 重启后 tty1 自登录并进 startx)"
-echo "    重启后在终端输入 vdi 回车进入虚拟机 / after reboot, type vdi + Enter"
+echo "    重启后进入桌面, 双击图标 [教学桌面] 即连接虚拟机"
+echo "    After reboot: double-click the [Teaching Desktop] icon on the desktop"
+echo "    图标位置/icon: ${DESK_FILE}"
+echo "    无桌面环境时降级为终端, 输入 vdi 回车 (fallback: type vdi in the terminal)"
 echo " 3. USB 插入即用前提/PnP USB prerequisite (PVE 网页):"
 echo "    VM 硬件 -> 添加 -> USB 设备 -> 勾选 usb3"
 echo " 4. Windows 断开设置/windows disconnect setup:"
