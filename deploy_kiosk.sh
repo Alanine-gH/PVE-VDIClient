@@ -704,20 +704,32 @@ EOF
 systemctl daemon-reload
 systemctl enable getty@tty1 2>/dev/null || true
 
-# 2) tty1 登录后自动 startx / start X automatically after tty1 login
+# 2) tty1 登录后自动 startx(带失败熔断: 连续失败 3 次就停在文本终端) / auto startx with breaker
 cat > "${KIOSK_HOME}/.bash_profile" <<EOF
 # PVE-VDIClient kiosk (deploy_kiosk.sh, startx mode)
-# 仅 tty1 且无 DISPLAY 时进 X; startx 退出后 sleep 3 再交给 getty 重新拉起,
 # 保留用户环境(PATH 等), 避免只读 .bash_profile 而丢掉 ~/.profile
 [ -f "\$HOME/.profile" ] && . "\$HOME/.profile"
-# 避免 startx 立即失败导致疯狂闪屏(不用 exec, 让控制权回到外壳)
 if [ -z "\$DISPLAY" ] && [ "\$(tty 2>/dev/null)" = "/dev/tty1" ] \\
    && command -v startx >/dev/null 2>&1; then
-    # 清理上次异常退出残留的 X 锁, 否则报 "Server is already active for display 0"
-    [ -w /tmp ] && rm -f /tmp/.X0-lock 2>/dev/null
-    [ -f "\$HOME/.Xauthority" ] && chmod 600 "\$HOME/.Xauthority" 2>/dev/null
-    startx
-    sleep 3
+    _failfile="\$HOME/.startx-fail"
+    _n=\$(cat "\$_failfile" 2>/dev/null || echo 0)
+    if [ "\${_n:-0}" -ge 3 ] 2>/dev/null; then
+        echo ""
+        echo "startx 已连续失败 \${_n} 次, 停止自动启动, 停在文本终端"
+        echo "startx failed \${_n} times; auto-start disabled, staying in text console"
+        echo "看日志/read log: cat ~/xinit.log  修复后/fix then: rm -f \$_failfile && startx"
+    else
+        [ -w /tmp ] && rm -f /tmp/.X0-lock 2>/dev/null
+        [ -f "\$HOME/.Xauthority" ] && chmod 600 "\$HOME/.Xauthority" 2>/dev/null
+        startx
+        _rc=\$?
+        if [ "\$_rc" -ne 0 ]; then
+            echo \$((_n + 1)) > "\$_failfile" 2>/dev/null
+        else
+            rm -f "\$_failfile" 2>/dev/null
+        fi
+        sleep 3
+    fi
 fi
 EOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.bash_profile"
@@ -973,7 +985,9 @@ if command -v pcmanfm >/dev/null 2>&1; then
     echo "icons: pcmanfm --desktop"
     pcmanfm --desktop >>"$LOG" 2>&1 &
 fi
-exec xterm -fa 'WenQuanYi Zen Hei Mono' -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \
+_xf='WenQuanYi Zen Hei Mono'
+if ! fc-list 2>/dev/null | grep -qi 'WenQuanYi'; then _xf='Monospace'; fi
+exec xterm -fa "$_xf" -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \
     -e bash --rcfile "$HOME/.vdi-shellrc" -i
 XINITEOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
