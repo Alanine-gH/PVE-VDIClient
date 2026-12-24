@@ -6,7 +6,7 @@
 
 1. 右键 **`install.bat` → 以管理员身份运行**。它自动完成：
    - 拷贝 `KioskDesk-x86.exe` → `C:\KioskDesk\KioskDesk.exe`（连同 `kiosk.ini`、`templates\mingzhi.ini`）
-   - 按系统架构**静默安装 `virt-viewer-*.msi`**（SPICE 客户端，已随包提供，无需上网下载）
+   - 拷贝随包的 `VirtViewer v11.0-256`（SPICE 客户端，无需安装/下载）
    - `Unblock-File` 解除“来自网络”锁定
    - 写入 `HKCU\...\Run\KioskDesk` 开机自启
 2. 重启后自动进入选择页；或双击 `C:\KioskDesk\KioskDesk.exe`。
@@ -24,8 +24,7 @@
 | `build.bat` | 重新编译（系统自带 `csc.exe` v3.5） |
 | `install.bat` | 一键安装（管理员运行一次） |
 | `kiosk.ini` | 目标列表（唯一需要改的文件） |
-| `virt-viewer-x86-11.0-1.0.msi` | SPICE 客户端（32 位）官方安装包，install.bat 自动装 |
-| `virt-viewer-x64-11.0-1.0.msi` | SPICE 客户端（64 位） |
+| `VirtViewer v11.0-256/` | **随包 SPICE 客户端**（官方 virt-viewer 11.0 解压好，无需安装/下载） |
 | `app.ico` | exe 图标 |
 
 ## 配置 `kiosk.ini`

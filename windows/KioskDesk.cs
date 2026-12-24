@@ -444,7 +444,7 @@ namespace KioskDesk
                 string vv = Path.Combine(baseDir, "kioskdesk_" + t.Vmid + ".vv");
                 File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
 
-                string rv = FindRemoteViewer();
+                string rv = EnsureRemoteViewer();
                 if (rv == null)
                 {
                     MessageBox.Show("未找到 remote-viewer.exe / remote-viewer not found\r\n请安装 virt-viewer for Windows, 或把 remote-viewer.exe 放到本目录",
@@ -506,7 +506,55 @@ namespace KioskDesk
             }
             string local = Path.Combine(baseDir, "remote-viewer.exe");
             if (File.Exists(local)) return local;
+            // 本地解包目录 (程序首次运行 msiexec /a 解出的 VirtViewer*) / local extracted copies
+            foreach (string root in new string[] { Path.Combine(baseDir, "rv"), baseDir })
+            {
+                if (!Directory.Exists(root)) continue;
+                try
+                {
+                    foreach (string dir in Directory.GetDirectories(root, "VirtViewer*"))
+                    {
+                        string exe = Path.Combine(Path.Combine(dir, "bin"), "remote-viewer.exe");
+                        if (File.Exists(exe)) return exe;
+                    }
+                }
+                catch { }
+            }
             return null;
+        }
+
+        // 找不到 remote-viewer 时: 用随包的 virt-viewer MSI 做一次行政解包(msiexec /a, 不需要管理员)
+        string EnsureRemoteViewer()
+        {
+            string rv = FindRemoteViewer();
+            if (rv != null) return rv;
+            string[] names = new string[] { "virt-viewer-x86-11.0-1.0.msi", "virt-viewer-x64-11.0-1.0.msi" };
+            string prefer = (IntPtr.Size == 8) ? names[1] : names[0];
+            string other = (IntPtr.Size == 8) ? names[0] : names[1];
+            string msi = null;
+            foreach (string n in new string[] { prefer, other })
+            {
+                string c = Path.Combine(baseDir, n);
+                if (File.Exists(c)) { msi = c; break; }
+            }
+            if (msi == null) return null;
+            string target = Path.Combine(baseDir, "rv");
+            try { Directory.CreateDirectory(target); }
+            catch (Exception ex) { Log("mkdir rv failed: " + ex.Message); return null; }
+            lblStatus.Text = "首次运行: 正在解压 SPICE 客户端(约 1 分钟, 只需一次) / extracting SPICE client, one-time ...";
+            Application.DoEvents();
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("msiexec.exe",
+                    "/a \"" + msi + "\" /qn TARGETDIR=\"" + target + "\"");
+                psi.UseShellExecute = true;   // msiexec 需经 ShellExecute(否则 1601)
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                Process mp = Process.Start(psi);
+                mp.WaitForExit();
+                Log("msiexec /a " + Path.GetFileName(msi) + " rc=" + mp.ExitCode);
+            }
+            catch (Exception ex) { Log("msiexec /a failed: " + ex.Message); return null; }
+            return FindRemoteViewer();
         }
 
         string FindInPath(string exeName)

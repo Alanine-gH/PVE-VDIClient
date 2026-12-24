@@ -9,7 +9,7 @@
 |---|---|---|
 | `core/` | `vdiclient.py`（SPICE 主程序）、`poweroff_watchdog.py`、`requirements.txt`、`vdiclient.ini.template`、图标 | 两种系统共用的 Python 核心 |
 | `linux/` | `deploy_kiosk.sh`（部署）、`selfcheck.sh`（自检）、`teaching-desktop.svg`、`教学桌面.desktop`、`shutdown.desktop` | Debian 13 瘦客户机 |
-| `windows/` | `KioskDesk-x86.exe` / `KioskDesk-x64.exe`、`KioskDesk.cs`、`kiosk.ini`、`install.bat`、`build.bat`、`virt-viewer-*.msi` | Windows 7 瘦客户机 |
+| `windows/` | `KioskDesk-x86.exe` / `KioskDesk-x64.exe`、`KioskDesk.cs`、`kiosk.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
 | `templates/` | 各校区 PVE 配置模板（`mingzhi.ini` 等，**含 API Token 明文**） | 配置 |
 | `docs/` | 本地维护文档（不入库） | 参考 |
 
