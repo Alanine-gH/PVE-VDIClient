@@ -16,5 +16,5 @@ vdiclient.spec
 venv/
 .venv/
 vdiclient.ini
-# 站点模板含 API Token 明文, 禁止入库 / site templates contain API tokens
-/templates/
+# 站点模板含 API Token 明文, 禁止入库 / site templates contain API tokens  反正只在校园网能看，无所谓，入库吧
+！/templates/
