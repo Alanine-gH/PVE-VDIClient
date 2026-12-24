@@ -200,7 +200,7 @@ fi
 say "安装系统依赖..." "Installing system dependencies..."
 export DEBIAN_FRONTEND=noninteractive
 apt update -qq
-BASE_PKGS="git python3 python3-venv python3-pip python3-tk virt-viewer xserver-xorg x11-xserver-utils curl openssh-server"
+BASE_PKGS="git python3 python3-venv python3-pip python3-tk virt-viewer xserver-xorg x11-xserver-utils curl openssh-server locales fonts-wqy-zenhei fonts-wqy-microhei"
 if [ "${MODE}" = "lightdm" ]; then
     MODE_PKGS="lightdm lightdm-gtk-greeter openbox"
 else
@@ -210,6 +210,29 @@ say "模式/mode=${MODE} 追加包/extra: ${MODE_PKGS}" "Mode ${MODE}, extra: ${
 apt install -y -qq ${BASE_PKGS} ${MODE_PKGS} \
     || die "apt 安装失败" "apt install failed"
 ok "系统依赖完成" "System dependencies done"
+
+# ---------- 3.2 中文显示环境: locale + 中文字体 ----------
+# 部分瘦客户机没有 UTF-8 locale 和中文字体, 中文会渲染成方块(□)
+# Some thin clients lack a UTF-8 locale and CJK fonts, so Chinese shows as boxes
+say "配置中文环境 (locale + 字体)..." "Setting up Chinese locale and fonts..."
+if command -v locale-gen >/dev/null 2>&1; then
+    sed -i 's/^# *\\(zh_CN\\.UTF-8 UTF-8\\)/\\1/' /etc/locale.gen 2>/dev/null || true
+    sed -i 's/^# *\\(en_US\\.UTF-8 UTF-8\\)/\\1/' /etc/locale.gen 2>/dev/null || true
+    grep -q '^zh_CN.UTF-8' /etc/locale.gen 2>/dev/null || echo 'zh_CN.UTF-8 UTF-8' >> /etc/locale.gen
+    grep -q '^en_US.UTF-8' /etc/locale.gen 2>/dev/null || echo 'en_US.UTF-8 UTF-8' >> /etc/locale.gen
+    locale-gen >/dev/null 2>&1 || warn "locale-gen 失败/locale-gen failed"
+fi
+if [ -f /etc/default/locale ]; then
+    if grep -q '^LANG=' /etc/default/locale 2>/dev/null; then
+        sed -i 's/^LANG=.*/LANG=zh_CN.UTF-8/' /etc/default/locale
+    else
+        echo 'LANG=zh_CN.UTF-8' >> /etc/default/locale
+    fi
+else
+    echo 'LANG=zh_CN.UTF-8' > /etc/default/locale
+fi
+command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1 || true
+ok "中文环境就绪 (zh_CN.UTF-8 + 文泉驿字体)" "Chinese locale + fonts ready"
 
 # X 运行时目录权限(异常时 GUI 客户端连不上 X, 表现就是黑屏+鼠标)
 if [ -d /tmp/.X11-unix ]; then
@@ -950,7 +973,7 @@ if command -v pcmanfm >/dev/null 2>&1; then
     echo "icons: pcmanfm --desktop"
     pcmanfm --desktop >>"$LOG" 2>&1 &
 fi
-exec xterm -fa Monospace -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \
+exec xterm -fa 'WenQuanYi Zen Hei Mono' -fs 14 -bg black -fg '#7EE787' -geometry 96x22-0-0 \
     -e bash --rcfile "$HOME/.vdi-shellrc" -i
 XINITEOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"

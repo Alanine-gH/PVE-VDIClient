@@ -248,6 +248,18 @@ for _f in vdiclient.py poweroff_watchdog.py disconnect_key; do
     fi
 done
 
+# ---------- 6.5 中文显示前提 ----------
+if locale -a 2>/dev/null | grep -qi 'zh_CN.utf8'; then
+    ok "中文 locale 已生成/zh_CN.UTF-8 present" "locale ok"
+else
+    wn "缺 zh_CN.UTF-8 locale: 中文可能显示为方块" "确认 /etc/locale.gen 后执行 locale-gen"
+fi
+if fc-list 2>/dev/null | grep -qiE 'wqy|wenquanyi|noto.*cjk'; then
+    ok "中文字体已安装/CJK font present" "CJK font ok"
+else
+    wn "缺中文字体: 中文会渲染成方块(英文仍可读)" "apt install -y fonts-wqy-zenhei fonts-wqy-microhei && fc-cache -f"
+fi
+
 # ---------- 7. USB 与关机链路 ----------
 if grep -q 'MODE="0666"' /etc/udev/rules.d/99-usb-redirect.rules 2>/dev/null; then
     ok "USB udev 规则/rule in place (0666)"
