@@ -1,7 +1,7 @@
 // SdmuDesk-Setup.exe — standalone installer (C# 3 / .NET 3.5 WinForms)
-// The payload (SdmuDesk.exe + kiosk.ini + targets\*.ini + VirtViewer) is embedded
-// as a zip resource named "SdmuDeskPayload". Run: double-click, it extracts to
-// %LOCALAPPDATA%\SdmuDesk and registers HKCU\...\Run autostart. No admin needed.
+// The payload (SdmuDesk.exe + targets\*.ini + VirtViewer) is embedded
+// as a zip resource named "SdmuDeskPayload". Run: double-click; if .NET 4.5+ is missing it installs the embedded .NET 4.8, then extracts to
+// C:\SdmuDesk and registers HKCU\...\Run autostart. Needs admin (manifest requireAdministrator).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

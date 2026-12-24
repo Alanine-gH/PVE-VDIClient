@@ -52,7 +52,6 @@ namespace SdmuDesk
     class MainForm : Form
     {
         private readonly string baseDir;
-        private readonly string iniPath;
         private readonly string logPath;
         private readonly List<Target> targets = new List<Target>();
         private FlowLayoutPanel pnlTargets;
@@ -60,29 +59,13 @@ namespace SdmuDesk
         private Label lblStatus;
         private Button btnShutdown;
         private Button btnExit;
+        // 全局窗口选项来自 targets 里第一个有效 ini 的 [General]
         private bool optKiosk = true;
         private bool optFullscreen = true;
-        private bool optViewerKiosk = false;
-        private bool optIniDebug = false;
-        private PveCfg inlinePve = null;
-
-        private const string DefaultIni =
-"# SdmuDesk 全局选项 / global options\r\n" +
-"# 目标: 把 PVE 配置 ini 放进 targets 文件夹, 每个 ini 一个目标, 文件名就是显示名\r\n" +
-"# targets: put one PVE ini per target into targets\\ ; file name = card label\r\n" +
-"[General]\r\n" +
-"kiosk = True\r\n" +
-"fullscreen = True\r\n" +
-"# True=remote-viewer --kiosk (无菜单); False=--full-screen (顶部菜单含 Disconnect)\r\n" +
-"viewer_kiosk = False\r\n" +
-"inidebug = False\r\n" +
-"guest_type = both\r\n" +
-"page_size = 10\r\n";
 
         public MainForm()
         {
             baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            iniPath = Path.Combine(baseDir, "kiosk.ini");
             logPath = Path.Combine(baseDir, "sdmudesk.log");
 
             Text = "山东管理学院 实验实训中心 · 教学桌面";
@@ -90,7 +73,7 @@ namespace SdmuDesk
             BackColor = Color.FromArgb(43, 51, 49);
             KeyPreview = true;
 
-            LoadTargets();          // 先读配置(kiosk/fullscreen 选项) / load options first
+            LoadTargets();          // 扫描 targets\*.ini，读 [General] 选项与 PVE 参数
             ApplyWindowMode();
             BuildLayout();
             RenderTargets();
@@ -261,37 +244,10 @@ namespace SdmuDesk
         void LoadTargets()
         {
             targets.Clear();
-            inlinePve = null;
-            // 1) 全局选项: kiosk.ini (没有就写一份默认)
-            if (!File.Exists(iniPath))
-            {
-                try { File.WriteAllText(iniPath, DefaultIni, new UTF8Encoding(false)); }
-                catch { }
-            }
-            if (File.Exists(iniPath))
-            {
-                try
-                {
-                    foreach (string raw in File.ReadAllLines(iniPath, Encoding.UTF8))
-                    {
-                        string line = raw.Trim();
-                        if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
-                        if (line.StartsWith("[")) continue;
-                        int eq = line.IndexOf('=');
-                        if (eq < 0) continue;
-                        string k = line.Substring(0, eq).Trim().ToLower();
-                        string v = line.Substring(eq + 1).Trim().ToLower();
-                        bool b = (v == "true" || v == "1" || v == "yes" || v == "on");
-                        if (k == "kiosk") optKiosk = b;
-                        else if (k == "fullscreen") optFullscreen = b;
-                        else if (k == "viewer_kiosk") optViewerKiosk = b;
-                        else if (k == "inidebug") optIniDebug = b;
-                    }
-                }
-                catch (Exception ex) { Log("kiosk.ini read error: " + ex.Message); }
-            }
-
-            // 2) 目标: 扫描 targets\*.ini, 每个 ini 一个可连接项, 文件名 = 显示名
+            // 扫描 targets\*.ini：每个 ini 一个可连接项，文件名(去 .ini) = 卡片显示名。
+            // 每个 ini 都是完整配置：[General] 选项 + [Hosts.PVE] + [SpiceProxyRedirect]。
+            // 窗口模式 kiosk/fullscreen 取第一个有效 ini 的 [General]；
+            // viewer_kiosk / inidebug 按所点目标的 ini 的 [General] 生效。
             string tdir = Path.Combine(baseDir, "targets");
             try { if (!Directory.Exists(tdir)) Directory.CreateDirectory(tdir); } catch { }
             try
@@ -304,6 +260,11 @@ namespace SdmuDesk
                     {
                         PveCfg c = LoadPve(f);
                         if (string.IsNullOrEmpty(c.Host)) { Log("skip (no hostpool): " + f); continue; }
+                        if (targets.Count == 0)
+                        {
+                            optKiosk = c.OptKiosk;
+                            optFullscreen = c.OptFullscreen;
+                        }
                         Target t = new Target();
                         t.Kind = "spice";
                         t.Name = Path.GetFileNameWithoutExtension(f);
@@ -382,18 +343,11 @@ namespace SdmuDesk
             public string TokenName = "";
             public string TokenValue = "";
             public int AutoVmid = 0;
+            public bool OptKiosk = true;
+            public bool OptFullscreen = true;
+            public bool OptViewerKiosk = false;
+            public bool OptIniDebug = false;
             public Dictionary<string, string> Redirect = new Dictionary<string, string>();
-        }
-
-        string FindPveIni(string name)
-        {
-            string[] cands = new string[] {
-                Path.Combine(baseDir, name),
-                Path.Combine(Path.Combine(baseDir, "templates"), name),
-                Path.Combine(Path.Combine(baseDir, "..\\templates"), name)
-            };
-            foreach (string c in cands) { if (File.Exists(c)) return Path.GetFullPath(c); }
-            return null;
         }
 
         PveCfg LoadPve(string path)
@@ -411,7 +365,16 @@ namespace SdmuDesk
                 if (eq < 0) continue;
                 string k = line.Substring(0, eq).Trim();
                 string v = line.Substring(eq + 1).Trim();
-                if (section == "[Hosts.PVE]")
+                if (section == "[General]")
+                {
+                    string lv = v.ToLower();
+                    bool b = (lv == "true" || lv == "1" || lv == "yes" || lv == "on");
+                    if (k == "kiosk") c.OptKiosk = b;
+                    else if (k == "fullscreen") c.OptFullscreen = b;
+                    else if (k == "viewer_kiosk") c.OptViewerKiosk = b;
+                    else if (k == "inidebug") c.OptIniDebug = b;
+                }
+                else if (section == "[Hosts.PVE]")
                 {
                     if (k == "user") c.User = v;
                     else if (k == "auth_backend") c.Backend = v;
@@ -446,30 +409,17 @@ namespace SdmuDesk
             try
             {
                 PveCfg cfg = null;
-                if (File.Exists(t.PveIni))
-                {
-                    cfg = LoadPve(t.PveIni);          // targets\*.ini 的完整路径
-                }
-                else if (t.PveIni.Equals("@PVE", StringComparison.OrdinalIgnoreCase) || t.PveIni.Equals("PVE", StringComparison.OrdinalIgnoreCase))
-                {
-                    cfg = inlinePve;
-                }
-                else
-                {
-                    string iniPath = FindPveIni(t.PveIni);
-                    if (iniPath != null) cfg = LoadPve(iniPath);
-                }
+                if (File.Exists(t.PveIni)) cfg = LoadPve(t.PveIni);   // targets\*.ini 完整路径
                 if (cfg == null || string.IsNullOrEmpty(cfg.Host))
                 {
                     MessageBox.Show("找不到 PVE 配置或缺少 hostpool：" + t.PveIni, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
-                if (string.IsNullOrEmpty(cfg.Host) || cfg.TokenName.Length == 0 || cfg.TokenValue.Length == 0)
+                if (cfg.TokenName.Length == 0 || cfg.TokenValue.Length == 0)
                 {
-                    MessageBox.Show("PVE 配置不完整(hostpool/token)：" + iniPath, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("PVE 配置不完整(hostpool/token)：" + t.PveIni, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
-                }
-                string baseUrl = "https://" + cfg.Host + ":" + cfg.Port;
+                }                string baseUrl = "https://" + cfg.Host + ":" + cfg.Port;
                 string auth = "PVEAPIToken=" + cfg.User + "@" + cfg.Backend + "!" + cfg.TokenName + "=" + cfg.TokenValue;
                 ServicePointManager.ServerCertificateValidationCallback = delegate(object s, X509Certificate cert, X509Chain chain, SslPolicyErrors errs) { return true; };
 
@@ -516,7 +466,7 @@ namespace SdmuDesk
                 }
                 string vv = Path.Combine(baseDir, "sdmudesk_" + t.Vmid + ".vv");
                 File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
-                if (optIniDebug) MessageBox.Show("SPICE 连接参数 (" + vv + "):\r\n\r\n" + sb.ToString(), "调试信息", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (cfg.OptIniDebug) MessageBox.Show("SPICE 连接参数 (" + vv + "):\r\n\r\n" + sb.ToString(), "调试信息", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 string rv = EnsureRemoteViewer();
                 if (rv == null)
@@ -529,7 +479,7 @@ namespace SdmuDesk
                 Log("spice connect " + t.Name + " vmid=" + t.Vmid + " node=" + nodeName);
                 Hide();
                 Application.DoEvents();
-                string rvMode = optViewerKiosk ? "--kiosk" : "--full-screen";   // viewer_kiosk=True 无菜单; False 顶部菜单可断开
+                string rvMode = cfg.OptViewerKiosk ? "--kiosk" : "--full-screen";   // viewer_kiosk=True 无菜单; False 顶部菜单可断开
                 Process p = Process.Start(new ProcessStartInfo(rv, rvMode + " \"" + vv + "\""));
                 p.WaitForExit();
                 Show();

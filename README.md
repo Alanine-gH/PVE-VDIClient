@@ -9,7 +9,7 @@
 |---|---|---|
 | `core/` | `vdiclient.py`（SPICE 主程序）、`poweroff_watchdog.py`、`requirements.txt`、`vdiclient.ini.template`、图标 | 两种系统共用的 Python 核心 |
 | `linux/` | `deploy_kiosk.sh`（部署）、`selfcheck.sh`（自检）、`teaching-desktop.svg`、`教学桌面.desktop`、`shutdown.desktop` | Debian 13 瘦客户机 |
-| `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`kiosk.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
+| `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`targets\*.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
 | `templates/` | 各校区 PVE 配置模板（`mingzhi.ini` 等，**含 API Token 明文**） | 配置 |
 | `docs/` | 本地维护文档（不入库） | 参考 |
 
@@ -32,7 +32,7 @@ sudo bash linux/deploy_kiosk.sh
 
 ## Windows 7 瘦客户机 — SdmuDesk
 
-**单个安装包（拷这一个文件到目标电脑即可）**：`windows\SdmuDesk-Setup.exe`（193.5 MB，内嵌 SdmuDesk.exe、kiosk.ini、targets\明志楼.ini、VirtViewer 客户端、.NET Framework 4.8 离线安装器）
+**单个安装包（拷这一个文件到目标电脑即可）**：`windows\SdmuDesk-Setup.exe`（193.5 MB，内嵌 SdmuDesk.exe、targets\明志楼.ini、VirtViewer 客户端、.NET Framework 4.8 离线安装器）
 
 ```
 双击 SdmuDesk-Setup.exe
@@ -47,11 +47,12 @@ sudo bash linux/deploy_kiosk.sh
 `install.bat`（管理员）可把整套拷到 `C:\SdmuDesk` 并设自启。
 
 - **目标 = `targets\` 文件夹里的每个 `.ini`**：文件名（去 `.ini`）就是选择页卡片上显示的名字，如 `targets\明志楼.ini` → 「明志楼」；再放一个 `机房B.ini` → 多一张卡片，按 **F5** 重载
-- `kiosk.ini` 只放全局选项 `[General]`：`kiosk` `fullscreen` `viewer_kiosk` `inidebug`
+- 每个 `targets\*.ini` 自带全部配置：`[General]`（`kiosk` `fullscreen` `viewer_kiosk` `inidebug`）+ `[Hosts.PVE]`（IP/端口/token/vmid）+ `[SpiceProxyRedirect]`；窗口模式取第一个 ini 的 `[General]`，`viewer_kiosk` / `inidebug` 按所点目标的 ini 生效
 - 选择的 viewer 模式：`viewer_kiosk=False` → `remote-viewer --full-screen`（全屏，鼠标移到屏幕顶部出现工具栏含 **Disconnect**）；`True` → `--kiosk`（无菜单）
-- 断开后自动回到本页；页面右下角：**关闭电脑 / Shutdown**、**退出 / Exit**
+- 断开后自动回到本页；页面右下角：**关闭电脑**、**退出**
 - 首次双击若弹「Windows 已保护你的电脑」（SmartScreen，未签名程序）：点**更多信息 → 仍要运行**，同一文件只提示一次
 - 详见 `windows/README.md`
+
 ## 前置条件（Linux）
 
 | 位置 | 要求 |
