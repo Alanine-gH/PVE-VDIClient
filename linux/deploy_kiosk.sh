@@ -10,7 +10,7 @@
 # 用法/Usage (thin client):
 #   sudo apt install -y git
 #   git clone https://github.com/Alanine-gH/PVE-VDIClient.git
-#   cd PVE-VDIClient && sudo bash deploy_kiosk.sh
+#   cd PVE-VDIClient && sudo bash linux/deploy_kiosk.sh
 # 交互 / interactive prompts (每次运行都会问, 不接受命令行参数或环境变量):
 #   1) 部署模式 lightdm / startx
 #   2) PVE IP、端口、认证后端、用户名、Token 名、Token 值、auto_vmid
@@ -44,10 +44,15 @@ if [ ! -t 0 ]; then
 fi
 
 # ---------- 1. 定位/获取项目 / locate or clone repo ----------
-if [ -f "${SCRIPT_DIR}/vdiclient.py" ]; then
-    APP_DIR="${SCRIPT_DIR}"
-    say "检测到脚本位于仓库内, 使用当前目录: ${APP_DIR}" \
-        "Script runs inside the repo, using: ${APP_DIR}"
+# 仓库布局: core/ (共用 Python 核心)  linux/ (本部署脚本)  windows/ (Windows 瘦客户机)
+# repo layout: core/ linux/ windows/ ; this script lives in linux/
+if [ -f "${SCRIPT_DIR}/../core/vdiclient.py" ]; then
+    APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    say "仓库布局 core/linux/windows, 使用仓库根: ${APP_DIR}" \
+        "repo layout core/linux/windows, using repo root: ${APP_DIR}"
+elif [ -f "${SCRIPT_DIR}/vdiclient.py" ]; then
+    APP_DIR="${SCRIPT_DIR}"   # 兼容旧式平铺布局 / legacy flat layout
+    say "检测到旧式平铺布局: ${APP_DIR}" "legacy flat layout: ${APP_DIR}"
 else
     APP_DIR="/opt/PVE-VDIClient"
     if [ -d "${APP_DIR}/.git" ]; then
@@ -62,7 +67,9 @@ else
             || die "克隆失败, 请检查网络" "Clone failed, check network"
     fi
 fi
-
+# 子目录定位(旧平铺布局回退到 APP_DIR 本身) / subdirs, fallback for legacy layout
+if [ -f "${APP_DIR}/core/vdiclient.py" ]; then CORE_DIR="${APP_DIR}/core"; else CORE_DIR="${APP_DIR}"; fi
+if [ -d "${APP_DIR}/linux" ]; then LINUX_DIR="${APP_DIR}/linux"; else LINUX_DIR="${APP_DIR}"; fi
 # ---------- 1.5 部署模式 / deploy mode ----------
 # lightdm = 自动登录后直接进入虚拟机(零交互, 适合公共机)
 # startx  = 自登录到桌面, 双击[教学桌面]图标或敲 vdi 再进虚拟机(可维护)
@@ -311,7 +318,7 @@ MIRRORS=(
 PIP_OK=""
 for M in "${MIRRORS[@]}"; do
     say "  尝试源/trying: ${M}"
-    if "${VENV_PY}" -m pip install -r "${APP_DIR}/requirements.txt" \
+    if "${VENV_PY}" -m pip install -r "${CORE_DIR}/requirements.txt" \
          -i "${M}" --timeout 15 --retries 2 -q; then PIP_OK="${M}"; break; fi
     warn "  该源失败" "mirror failed, next"
 done
@@ -387,8 +394,8 @@ else
 title = VDI Client
 # 主题 | theme: system / light / dark
 theme = dark
-icon = vdiicon.ico
-logo = vdiclient.png
+icon = ${CORE_DIR}/vdiicon.ico
+logo = ${CORE_DIR}/vdiclient.png
 # Kiosk 模式(瘦客户机建议 True) | kiosk mode
 kiosk = True
 # 全屏 | fullscreen
@@ -592,8 +599,8 @@ if [ -f "${APP_DIR}/disconnect_key" ]; then
     chown "${KIOSK_USER}:${KIOSK_USER}" "${APP_DIR}/disconnect_key" 2>/dev/null || true
     chmod 600 "${APP_DIR}/disconnect_key" 2>/dev/null || true
 fi
-for _f in "${APP_DIR}/disconnect_key.pub" "${APP_DIR}/poweroff_watchdog.py" \
-          "${APP_DIR}/vdiclient.py" "${APP_DIR}/vdiclient.ini.template"; do
+for _f in "${APP_DIR}/disconnect_key.pub" "${CORE_DIR}/poweroff_watchdog.py" \
+          "${CORE_DIR}/vdiclient.py" "${CORE_DIR}/vdiclient.ini.template"; do
     if [ -f "${_f}" ]; then
         chown "${KIOSK_USER}:${KIOSK_USER}" "${_f}" 2>/dev/null || true
         chmod 640 "${_f}" 2>/dev/null || true
@@ -639,7 +646,7 @@ cat > /etc/X11/Xsession.d/95vdiclient-autostart <<EOF
 if [ -x "${VENV_PY}" ]; then
     # 看门狗: 只保留一份
     if ! pgrep -f 'poweroff_watchdog\.py' >/dev/null 2>&1; then
-        (${VENV_PY} ${APP_DIR}/poweroff_watchdog.py --config_location ${CONFIG_FILE} \
+        (${VENV_PY} ${CORE_DIR}/poweroff_watchdog.py --config_location ${CONFIG_FILE} \
             >> ${KIOSK_HOME}/watchdog.log 2>&1) &
     fi
     # 主程序: 守护重启
@@ -647,7 +654,7 @@ if [ -x "${VENV_PY}" ]; then
         (
           n=0
           while [ \$n -lt 10 ]; do
-            ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE} \
+            ${VENV_PY} ${CORE_DIR}/vdiclient.py --config_location ${CONFIG_FILE} \
                 >> ${KIOSK_HOME}/vdiclient.log 2>&1
             rc=\$?
             [ \$rc -eq 0 ] && break
@@ -664,7 +671,7 @@ chmod 644 /etc/X11/Xsession.d/95vdiclient-autostart
 # 直接进 VM 的 .xinitrc: lightdm+openbox 不会读它, 但手动 startx 时会用; 同时覆盖 startx 模式的降级链
 cat > "${KIOSK_HOME}/.xinitrc" <<EOF
 #!/bin/sh
-exec ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}
+exec ${VENV_PY} ${CORE_DIR}/vdiclient.py --config_location ${CONFIG_FILE}
 EOF
 chown "${KIOSK_USER}:${KIOSK_USER}" "${KIOSK_HOME}/.xinitrc"
 chmod +x "${KIOSK_HOME}/.xinitrc"
@@ -771,15 +778,16 @@ cat > /usr/local/bin/vdi <<EOF
 # PVE-VDIClient: enter the VM (watchdog runs only while the session is active)
 VENV_PY="${VENV_PY}"
 APP_DIR="${APP_DIR}"
+CORE_DIR="${CORE_DIR}"
 CFG="${CONFIG_FILE}"
 [ -x "\$VENV_PY" ] || { echo "venv 缺失/venv missing: \$VENV_PY" >&2; exit 1; }
 WD_PID=""
 if ! pgrep -f 'poweroff_watchdog\\.py' >/dev/null 2>&1; then
-    "\$VENV_PY" "\$APP_DIR/poweroff_watchdog.py" --config_location "\$CFG" \\
+    "\$VENV_PY" "\$CORE_DIR/poweroff_watchdog.py" --config_location "\$CFG" \\
         >> "\$HOME/watchdog.log" 2>&1 &
     WD_PID=\$!
 fi
-"\$VENV_PY" "\$APP_DIR/vdiclient.py" --config_location "\$CFG"
+"\$VENV_PY" "\$CORE_DIR/vdiclient.py" --config_location "\$CFG"
 RC=\$?
 # vdiclient 退出后停掉看门狗, 避免"viewer 退出即关机"误触发
 [ -n "\$WD_PID" ] && kill "\$WD_PID" 2>/dev/null
@@ -815,7 +823,7 @@ say "桌面目录/desktop dir: ${DESKTOP_DIR}" "Desktop icon target directory"
 # 纯矢量图标(莫兰迪低饱和): 显示器 + 板书行 + 播放三角
 # 图标以仓库文件为准(可直接改 teaching-desktop.svg), 仓库缺失时才用内置内容
 # icon comes from the repo file; built-in copy is only a fallback
-SVG_SRC="${APP_DIR}/teaching-desktop.svg"
+SVG_SRC="${LINUX_DIR}/teaching-desktop.svg"
 if [ -f "${SVG_SRC}" ]; then
     cp -f "${SVG_SRC}" "${ICON_FILE}"
     ok "图标已从仓库拷贝/copied from repo: ${SVG_SRC}" "icon copied from repo file"
@@ -830,7 +838,7 @@ cat > "${ICON_FILE}" <<'SVGEOF'
 SVGEOF
 fi
 
-DESK_SRC="${APP_DIR}/教学桌面.desktop"
+DESK_SRC="${LINUX_DIR}/教学桌面.desktop"
 if [ -f "${DESK_SRC}" ]; then
     cp -f "${DESK_SRC}" "${DESK_FILE}"
     # 强制指向实际安装路径(模板改过 Icon/Exec 也能对齐)
@@ -1178,13 +1186,13 @@ PYEOF
 # ---------- 8.9 部署自检 / post-deploy self-check ----------
 # 自检逻辑集中在 selfcheck.sh, 与部署模式无关的部分两模式共用
 say "开始部署自检..." "Running post-deploy self-check..."
-if [ -f "${APP_DIR}/selfcheck.sh" ]; then
+if [ -f "${LINUX_DIR}/selfcheck.sh" ]; then
     SELFCHECK_MODE="${MODE}" SELFCHECK_CONFIG="${CONFIG_FILE}" SELFCHECK_USER="${KIOSK_USER}" \
-        bash "${APP_DIR}/selfcheck.sh" \
+        bash "${LINUX_DIR}/selfcheck.sh" \
         || die "自检未通过, 按上面 fix 提示处理后重跑本脚本" \
                "Self-check failed; apply the fixes above and re-run"
 else
-    warn "缺少 ${APP_DIR}/selfcheck.sh, 跳过自检" "selfcheck.sh missing, self-check skipped"
+    warn "缺少 ${LINUX_DIR}/selfcheck.sh, 跳过自检" "selfcheck.sh missing, self-check skipped"
 fi
 
 # ---------- 9. 完成提示 / final hints ----------
@@ -1193,7 +1201,7 @@ echo "============================================================"
 echo -e " ${C_G}部署完成 / DEPLOY DONE${C_N}"
 echo "------------------------------------------------------------"
 echo " 1. 手动测试/test:"
-echo "    ${VENV_PY} ${APP_DIR}/vdiclient.py --config_location ${CONFIG_FILE}"
+echo "    ${VENV_PY} ${CORE_DIR}/vdiclient.py --config_location ${CONFIG_FILE}"
 echo " 2. 重启生效/reboot:"
 if [ "${MODE}" = "lightdm" ]; then
 echo "    sudo reboot   (lightdm autologin, straight into the VM) / lightdm 自动登录直接进虚拟机"

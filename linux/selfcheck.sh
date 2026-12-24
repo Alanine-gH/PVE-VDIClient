@@ -16,6 +16,8 @@ KUSER="${SELFCHECK_USER:-}"
 [ -n "${CONFIG}" ] || CONFIG="/opt/PVE-VDIClient/vdiclient.ini"
 [ -n "${KUSER}" ] || KUSER="kiosk"
 APP_DIR="$(dirname "${CONFIG}")"
+# core/linux/windows 布局: 核心在 ${APP_DIR}/core; 旧平铺布局回退到 APP_DIR
+if [ -f "${APP_DIR}/core/vdiclient.py" ]; then CORE_DIR="${APP_DIR}/core"; else CORE_DIR="${APP_DIR}"; fi
 if [ -d "/etc/lightdm" ] && [ "${MODE}" = "auto" ]; then MODE="lightdm"; fi
 
 C_G="\033[32m"; C_Y="\033[33m"; C_R="\033[31m"; C_N="\033[0m"
@@ -50,9 +52,9 @@ VENV_PY="${APP_DIR}/venv/bin/python"
 if "${VENV_PY}" -c 'import proxmoxer, requests, customtkinter' 2>/dev/null; then
     ok "Python 依赖可导入/python deps importable (proxmoxer/requests/customtkinter)"
 else
-    bad "Python 依赖缺失/deps missing or import failed" "${VENV_PY} -m pip install -r ${APP_DIR}/requirements.txt"
+    bad "Python 依赖缺失/deps missing or import failed" "${VENV_PY} -m pip install -r ${CORE_DIR}/requirements.txt"
 fi
-if "${VENV_PY}" -c "import ast;ast.parse(open('${APP_DIR}/vdiclient.py',encoding='utf-8').read());ast.parse(open('${APP_DIR}/poweroff_watchdog.py',encoding='utf-8').read())" 2>/dev/null; then
+if "${VENV_PY}" -c "import ast;ast.parse(open('${CORE_DIR}/vdiclient.py',encoding='utf-8').read());ast.parse(open('${CORE_DIR}/poweroff_watchdog.py',encoding='utf-8').read())" 2>/dev/null; then
     ok "vdiclient.py / poweroff_watchdog.py 语法正常/syntax ok"
 else
     bad "源码语法或编码异常/source syntax or encoding error" "git -C ${APP_DIR} pull --ff-only 后重跑/then re-run"
@@ -239,11 +241,13 @@ fi
 
 # ---------- 6. 应用目录文件属主(运行用户视角) ----------
 for _f in vdiclient.py poweroff_watchdog.py disconnect_key; do
-    if [ -f "${APP_DIR}/${_f}" ]; then
-        if su -s /bin/sh -c "test -r '${APP_DIR}/${_f}'" "${KUSER}" 2>/dev/null; then
+    _p="${APP_DIR}/${_f}"
+    case "${_f}" in vdiclient.py|poweroff_watchdog.py) _p="${CORE_DIR}/${_f}" ;; esac
+    if [ -f "${_p}" ]; then
+        if su -s /bin/sh -c "test -r '${_p}'" "${KUSER}" 2>/dev/null; then
             ok "${_f} 可读/readable by ${KUSER}"
         else
-            bad "${_f} 不可读/not readable by ${KUSER}" "chown ${KUSER}:${KUSER} ${APP_DIR}/${_f}"
+            bad "${_f} 不可读/not readable by ${KUSER}" "chown ${KUSER}:${KUSER} ${_p}"
         fi
     fi
 done
