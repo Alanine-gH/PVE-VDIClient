@@ -348,6 +348,7 @@ namespace SdmuDesk
             public bool OptViewerKiosk = false;
             public bool OptIniDebug = false;
             public Dictionary<string, string> Redirect = new Dictionary<string, string>();
+            public Dictionary<string, string> Additional = new Dictionary<string, string>();
         }
 
         PveCfg LoadPve(string path)
@@ -381,6 +382,14 @@ namespace SdmuDesk
                     else if (k == "token_name") c.TokenName = v;
                     else if (k == "token_value") c.TokenValue = v;
                     else if (k == "auto_vmid") { int vm; if (int.TryParse(v, out vm)) c.AutoVmid = vm; }
+                }
+                else if (section == "[AdditionalParameters]")
+                {
+                    // 额外 .vv 参数（与 Linux vdiclient 同格式）: true/false -> 1/0
+                    string lv = v.ToLower();
+                    if (lv == "true" || lv == "yes" || lv == "on") v = "1";
+                    else if (lv == "false" || lv == "no" || lv == "off") v = "0";
+                    c.Additional[k.ToLower()] = v;
                 }
                 else if (section == "[SpiceProxyRedirect]")
                 {
@@ -454,20 +463,24 @@ namespace SdmuDesk
                     PveApi(baseUrl, auth, "/api2/json/nodes/" + Uri.EscapeDataString(nodeName) + "/qemu/" + t.Vmid + "/spiceproxy", true));
                 Dictionary<string, object> data = (Dictionary<string, object>)sp["data"];
 
-                StringBuilder sb = new StringBuilder();
-                sb.AppendLine("[virt-viewer]");
-                sb.AppendLine("type=spice");
+                // .vv 键值: 先放 PVE spiceproxy 返回的键, 再合并 targets ini [AdditionalParameters]
+                // (disable-effects / color-depth / enable-usbredir 等, 与 Linux vdiclient 同格式)
+                Dictionary<string, string> vvKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (KeyValuePair<string, object> kv in data)
                 {
                     string k = kv.Key;
                     string v = Convert.ToString(kv.Value);
                     if (k == "proxy") v = RewriteProxy(v, cfg);
-                    sb.AppendLine(k + "=" + v);
+                    vvKeys[k] = v;
                 }
-                // Windows 瘦客户机不做 USB 重定向：remote-viewer 默认会尝试自动重定向 USB 设备，
-                // 但 Windows 上 libusb 打不开设备，会弹“USB 重新定向错误 ... -12”。
-                // 键盘鼠标走 SPICE 输入通道，不依赖 USB 重定向。如确需 U 盘等 USB 设备映射，再单独开启并装驱动。
-                sb.AppendLine("enable-usbredir=0");
+                // 默认不做 USB 重定向: Windows 上 libusb 打不开设备会弹“USB 重新定向错误 ... -12”;
+                // 键盘鼠标走 SPICE 输入通道, 不依赖 USB 重定向。ini [AdditionalParameters] 可覆盖。
+                if (!vvKeys.ContainsKey("enable-usbredir")) vvKeys["enable-usbredir"] = "0";
+                foreach (KeyValuePair<string, string> kv in cfg.Additional) vvKeys[kv.Key] = kv.Value;
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("[virt-viewer]");
+                sb.AppendLine("type=spice");
+                foreach (KeyValuePair<string, string> kv in vvKeys) sb.AppendLine(kv.Key + "=" + kv.Value);
                 string vv = Path.Combine(baseDir, "sdmudesk_" + t.Vmid + ".vv");
                 File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
                 if (cfg.OptIniDebug) MessageBox.Show("SPICE 连接参数 (" + vv + "):\r\n\r\n" + sb.ToString(), "调试信息", MessageBoxButtons.OK, MessageBoxIcon.Information);

@@ -58,12 +58,35 @@ auto_vmid = 101
 
 [SpiceProxyRedirect]
 sdmu.edu.cn:3128 = 172.30.1.13:3128
+
+[AdditionalParameters]
+enable-usbredir = false
+enable-usb-autoshare = false
+disable-effects = all
+color-depth = 16
 ```
 
 - `kiosk` / `fullscreen`（选择页窗口模式）取 `targets\` 里按文件名排序**第一个** ini 的 `[General]`
 - `viewer_kiosk` / `inidebug` 按你所点那个目标的 ini 的 `[General]` 生效
 - `guest_type` / `page_size` 仅 Linux vdiclient 使用，Windows 忽略
+- `[AdditionalParameters]` 原样透传为 `.vv` 键（与 Linux 同格式，true/false → 1/0）：`disable-effects`、`color-depth`、`enable-usbredir`、`usb-filter` 等；Windows 默认 `enable-usbredir=0`，可被 ini 覆盖
 - 改完任何 ini 按 **F5** 立即重新加载（不用重装、不用重启）
+
+## 声音（SPICE 音频）
+
+- 虚拟机声音 → SPICE 音频通道 → 瘦客户机 `remote-viewer` 播放。包内自带 GStreamer 音频插件（`directsoundsink` / `autoaudiosink` / `audioconvert` / `audioresample`），无需另装
+- PVE 侧：VM 需要音频设备 `audio0: device=ich9-intel-hda,driver=spice`（VM 101 已配置）
+- VM 内：系统要识别到声卡且未静音（Deepin 用 `aplay -l`、音量设置检查）
+- 瘦客户机：需要可用的音频输出设备 + Windows Audio 服务在运行
+- 安装完成时自检并在完成界面 / `SdmuDeskSetup.log` 给出：`.NET 4.5+`、`音频输出设备`、`Windows Audio 服务`、`GStreamer 音频插件`、`驱动异常设备`（WMI）。**声卡驱动属硬件厂商驱动，无法通用内置**；检测到没有音频输出设备时会提示安装声卡驱动
+
+## 性能调优（延迟大）
+
+- 客户端：`targets\*.ini` 的 `[AdditionalParameters]` 已设 `disable-effects = all`（关特效）、`color-depth = 16`（16 位色，带宽/渲染减半）；改完按 F5 重连生效；介意画质可删掉 `color-depth` 或改 `32`
+- PVE：VM 101 目前只有 **2 核**（节点 40 线程、空闲 120 GB）→ 建议改成 4 核（需关机/重启 VM 生效）
+- VM 内未运行 qemu-guest-agent（PVE API 报 `QEMU guest agent is not running`）：Deepin 里执行 `sudo apt install qemu-guest-agent spice-vdagent`，并 `sudo systemctl enable --now qemu-guest-agent spice-vdagentd`（SPICE 动态分辨率/剪贴板/鼠标更顺）
+- 其他：降低 VM 分辨率、关闭 Deepin 桌面特效
+
 ## 源码文件
 
 | 文件 | 作用 |

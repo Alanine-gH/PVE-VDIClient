@@ -12,6 +12,8 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Management;
+using System.ServiceProcess;
 using Microsoft.Win32;
 
 namespace SdmuInstaller
@@ -90,6 +92,7 @@ namespace SdmuInstaller
         Label lbl;
         ProgressBar bar;
         Button btn;
+        string diagSummary = "";
         static readonly string TargetDir = ResolveTargetDir();
 
         static string ResolveTargetDir()
@@ -102,26 +105,26 @@ namespace SdmuInstaller
 
         public InstallerForm()
         {
-            Text = "SdmuDesk 安装程序 / Installer";
-            ClientSize = new Size(540, 210);
+            Text = "SdmuDesk 安装程序";
+            ClientSize = new Size(640, 330);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             BackColor = Color.FromArgb(43, 51, 49);
             lbl = new Label();
             lbl.Dock = DockStyle.Top;
-            lbl.Height = 100;
+            lbl.Height = 230;
             lbl.ForeColor = Color.FromArgb(237, 234, 227);
             lbl.Font = new Font("Microsoft YaHei", 11F);
             lbl.TextAlign = ContentAlignment.MiddleLeft;
             lbl.Padding = new Padding(16);
-            lbl.Text = "正在安装 SdmuDesk (含 SPICE 客户端) ...\r\nInstalling SdmuDesk with bundled SPICE client ...";
+            lbl.Text = "正在安装 SdmuDesk（含 SPICE 客户端）...";
             bar = new ProgressBar();
             bar.Dock = DockStyle.Top;
             bar.Height = 20;
             bar.Style = ProgressBarStyle.Continuous;
             btn = new Button();
-            btn.Text = "请稍候 / Please wait ...";
+            btn.Text = "请稍候...";
             btn.Dock = DockStyle.Bottom;
             btn.Height = 36;
             btn.Enabled = false;
@@ -151,8 +154,8 @@ namespace SdmuInstaller
                     btn.Enabled = true;
                     if (err == null)
                     {
-                        lbl.Text = "安装完成! 已设置开机自启。\r\nDone. Autostart installed.\r\n" + TargetDir;
-                        btn.Text = "运行 SdmuDesk / Run";
+                        lbl.Text = "安装完成！已设置开机自启。\r\n" + diagSummary + "\r\n" + TargetDir;
+                        btn.Text = "运行 SdmuDesk";
                         btn.Click += delegate
                         {
                             try { Process.Start(Path.Combine(TargetDir, "SdmuDesk.exe")); }
@@ -162,8 +165,8 @@ namespace SdmuInstaller
                     }
                     else
                     {
-                        lbl.Text = "安装失败 / Install failed:\r\n" + err;
-                        btn.Text = "关闭 / Close";
+                        lbl.Text = "安装失败：\r\n" + err;
+                        btn.Text = "关闭";
                     }
                 }));
             }
@@ -190,7 +193,7 @@ namespace SdmuInstaller
             int rel = GetDotNetRelease();
             Log("dotnet4 release=" + rel);
             if (rel >= 378389) return;   // .NET Framework 4.5+ already present
-            SetStatus("首次安装: 正在安装 .NET Framework 4.8 (3-5 分钟) / installing .NET Framework 4.8 ...");
+            SetStatus("首次安装：正在安装 .NET Framework 4.8（3-5 分钟）...");
             string exe = Path.Combine(Path.GetTempPath(), "ndp48-offline.exe");
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("NDP48"))
             {
@@ -259,16 +262,137 @@ namespace SdmuInstaller
                     "rmdir /s /q \"" + TargetDir + "\"\r\n", Encoding.Default);
             }
             catch { }
+            // 安装后自检: .NET / 音频输出设备 / Windows Audio 服务 / GStreamer 音频插件 / 驱动异常设备
+            try { diagSummary = CheckEnvironment(); }
+            catch (Exception ex) { Log("check error: " + ex.Message); }
         }
 
-        void UpdateUi(int pct, int i, int total)
+        static int CountAudioEndpoints(out int active)
         {
+            int total = 0; active = 0;
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"))
+                {
+                    if (k != null)
+                    {
+                        foreach (string n in k.GetSubKeyNames())
+                        {
+                            total++;
+                            try
+                            {
+                                using (RegistryKey sk = k.OpenSubKey(n))
+                                {
+                                    if (sk == null) continue;
+                                    object st = sk.GetValue("State");
+                                    if (st != null && Convert.ToInt32(st) == 1) active++;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return total;
+        }
+
+        static string EnsureAudioService()
+        {
+            try
+            {
+                using (ServiceController sc = new ServiceController("Audiosrv"))
+                {
+                    if (sc.Status == ServiceControllerStatus.Running) return "Running";
+                    try
+                    {
+                        sc.Start();
+                        sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(10));
+                        return "Started";
+                    }
+                    catch (Exception ex) { return "not running: " + ex.Message; }
+                }
+            }
+            catch (Exception ex) { return "unknown: " + ex.Message; }
+        }
+
+        static int CountGstPlugins(out string missing)
+        {
+            string[] need = new string[] { "libgstcoreelements.dll", "libgstaudioconvert.dll", "libgstaudioresample.dll", "libgstaudiorate.dll", "libgstautodetect.dll", "libgstapp.dll", "libgstdirectsound.dll", "libgstdirectsoundsrc.dll" };
+            string dir = Path.Combine(Path.Combine(TargetDir, "lib"), "gstreamer-1.0");
+            int found = 0;
+            StringBuilder miss = new StringBuilder();
+            foreach (string f in need)
+            {
+                if (File.Exists(Path.Combine(dir, f))) found++;
+                else { if (miss.Length > 0) miss.Append(", "); miss.Append(f); }
+            }
+            missing = miss.ToString();
+            return found;
+        }
+
+        static int FindProblemDevices(out string names)
+        {
+            int count = 0;
+            StringBuilder sb = new StringBuilder();
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT Name, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0"))
+                {
+                    foreach (ManagementBaseObject mo in s.Get())
+                    {
+                        count++;
+                        if (sb.Length > 0) sb.Append("; ");
+                        object nm = mo["Name"];
+                        sb.Append(nm == null ? "(未命名设备)" : nm.ToString());
+                        mo.Dispose();
+                    }
+                }
+            }
+            catch (Exception ex) { sb.Append("WMI 查询失败: " + ex.Message); }
+            names = sb.ToString();
+            return count;
+        }
+
+        string CheckEnvironment()
+        {
+            StringBuilder sb = new StringBuilder();
+            int rel = GetDotNetRelease();
+            Log("check dotnet4 release=" + rel);
+            sb.Append(".NET 4.5+: " + (rel >= 378389 ? "已安装(" + rel + ")" : "缺失"));
+
+            int active;
+            int total = CountAudioEndpoints(out active);
+            Log("check audio endpoints total=" + total + " active=" + active);
+            if (active > 0) sb.Append("；音频输出设备: 正常(" + active + " 个)");
+            else sb.Append("；音频输出设备: 未检测到（需安装声卡驱动，否则无声音）");
+
+            string svc = EnsureAudioService();
+            Log("check Audiosrv=" + svc);
+            if (svc != "Running" && svc != "Started") sb.Append("；Windows Audio 服务: " + svc);
+
+            string missing;
+            int gst = CountGstPlugins(out missing);
+            Log("check gstreamer plugins found=" + gst + "/8 missing=[" + missing + "]");
+            if (missing.Length == 0) sb.Append("；GStreamer 音频插件: 齐全");
+            else sb.Append("；GStreamer 插件缺失: " + missing);
+
+            string names;
+            int bad = FindProblemDevices(out names);
+            Log("check pnp problem devices=" + bad + " [" + names + "]");
+            if (bad > 0) sb.Append("；驱动异常设备 " + bad + " 个(详见 SdmuDeskSetup.log)");
+            else sb.Append("；未发现驱动异常设备");
+
+            return sb.ToString();
+        }
+
+        void UpdateUi(int pct, int i, int total)        {
             try
             {
                 BeginInvoke(new MethodInvoker(delegate
                 {
                     bar.Value = Math.Min(100, Math.Max(0, pct));
-                    lbl.Text = "正在安装 / installing ... " + i + " / " + total;
+                    lbl.Text = "正在安装 ... " + i + " / " + total;
                 }));
             }
             catch { }
