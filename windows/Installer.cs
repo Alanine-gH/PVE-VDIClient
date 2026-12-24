@@ -213,13 +213,63 @@ namespace SdmuInstaller
             if (GetDotNetRelease() < 378389) throw new Exception(".NET Framework 4.8 install failed, exit=" + p.ExitCode);
         }
 
-        void SetStatus(string text)
+        static bool Is64BitOs()
         {
+            string a = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "";
+            string b = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? "";
+            return a == "AMD64" || a == "IA64" || b == "AMD64" || b == "IA64";
+        }
+
+        static bool IsUsbDkInstalled()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\UsbDk"))
+                {
+                    if (k != null) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        // USB 重定向(remote-viewer) 在 Windows 上依赖 UsbDk 驱动: 没有它 libusb 打不开设备, 会报
+        // "Operation not supported or unimplemented on this platform [-12]"。安装包内嵌官方 UsbDk 1.0.22 MSI。
+        void EnsureUsbDk()
+        {
+            if (IsUsbDkInstalled()) { Log("usbdk already installed"); return; }
+            bool x64 = Is64BitOs();
+            string res = x64 ? "UsbDkX64" : "UsbDkX86";
+            string name = x64 ? "UsbDk_1.0.22_x64.msi" : "UsbDk_1.0.22_x86.msi";
+            string msi = Path.Combine(Path.GetTempPath(), name);
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(res))
+            {
+                if (s == null) { Log("usbdk resource missing: " + res); return; }
+                using (FileStream fs = File.Create(msi))
+                {
+                    byte[] b = new byte[65536]; int r;
+                    while ((r = s.Read(b, 0, b.Length)) > 0) fs.Write(b, 0, r);
+                }
+            }
+            SetStatus("首次安装：正在安装 USB 重定向驱动 UsbDk（1-2 分钟）...");
+            ProcessStartInfo psi = new ProcessStartInfo("msiexec.exe", "/i \"" + msi + "\" /qn /norestart");
+            psi.UseShellExecute = false;
+            Process p = Process.Start(psi);
+            p.WaitForExit();
+            Log("usbdk msiexec exit=" + p.ExitCode + " (" + res + ")");
+            try { File.Delete(msi); } catch { }
+            bool ok = IsUsbDkInstalled();
+            Log("usbdk installed after msiexec=" + ok);
+            if (!ok && p.ExitCode != 0 && p.ExitCode != 3010) Log("usbdk install failed, exit=" + p.ExitCode);
+        }
+
+        void SetStatus(string text)        {
             try { BeginInvoke(new MethodInvoker(delegate { lbl.Text = text; })); } catch { }
         }
         void DoInstall()
         {
             EnsureDotNet();
+            EnsureUsbDk();
             byte[] payload;
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("SdmuDeskPayload"))
             {
@@ -360,6 +410,10 @@ namespace SdmuInstaller
             int rel = GetDotNetRelease();
             Log("check dotnet4 release=" + rel);
             sb.Append(".NET 4.5+: " + (rel >= 378389 ? "已安装(" + rel + ")" : "缺失"));
+
+            bool usbdk = IsUsbDkInstalled();
+            Log("check usbdk installed=" + usbdk);
+            sb.Append("；USB 重定向驱动 UsbDk: " + (usbdk ? "已安装" : "未安装"));
 
             int active;
             int total = CountAudioEndpoints(out active);

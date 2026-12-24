@@ -60,8 +60,8 @@ auto_vmid = 101
 sdmu.edu.cn:3128 = 172.30.1.13:3128
 
 [AdditionalParameters]
-enable-usbredir = false
-enable-usb-autoshare = false
+enable-usbredir = true
+enable-usb-autoshare = true
 disable-effects = all
 color-depth = 16
 ```
@@ -79,6 +79,14 @@ color-depth = 16
 - VM 内：系统要识别到声卡且未静音（Deepin 用 `aplay -l`、音量设置检查）
 - 瘦客户机：需要可用的音频输出设备 + Windows Audio 服务在运行
 - 安装完成时自检并在完成界面 / `SdmuDeskSetup.log` 给出：`.NET 4.5+`、`音频输出设备`、`Windows Audio 服务`、`GStreamer 音频插件`、`驱动异常设备`（WMI）。**声卡驱动属硬件厂商驱动，无法通用内置**；检测到没有音频输出设备时会提示安装声卡驱动
+
+## USB 重定向（U 盘等）
+
+- Windows 上 remote-viewer 通过 **UsbDk** 驱动直接访问 USB 设备；安装程序会检测 `HKLM\SYSTEM\CurrentControlSet\Services\UsbDk`，没有就静默安装内嵌的官方 **UsbDk 1.0.22**（64 位系统装 x64 MSI、32 位装 x86 MSI）
+- `targets\*.ini` 的 `[AdditionalParameters]`：`enable-usbredir = true`、`enable-usb-autoshare = true` → 插在瘦客户机上的非 HID USB 设备（U 盘等）自动重定向进虚拟机（默认自动重定向过滤规则 `0x03,-1,-1,-1,0|-1,-1,-1,-1,1` 排除 HID 键鼠，不会抢走键盘鼠标）
+- 64 位 Win7 需要系统补丁 **KB3033929**（SHA-256 驱动签名支持），否则 UsbDk 驱动签名不被认可、装不上或加载不了
+- 重定向期间该 USB 设备从瘦客户机脱离、进入虚拟机；断开 SPICE 后归还给瘦客户机
+- 不需要 USB 重定向就把这两项改成 `false`（代码默认 `enable-usbredir=0`）
 
 ## 性能调优（延迟大）
 
@@ -112,4 +120,4 @@ color-depth = 16
 - 未签名：SmartScreen 首次提示一次；UAC 仅安装时需要
 - Win7 需 SP1 才能装 .NET 4.8
 - 连接偏慢：首次 TLS 握手 + SPICE 建链；后续可考虑复用连接
-- Windows 版不启用 USB 重定向：生成的 `.vv` 带 `enable-usbredir=0`，避免 remote-viewer 默认自动重定向 USB 设备时弹「USB 重新定向错误 ... Operation not supported or unimplemented on this platform [-12]」。键盘鼠标走 SPICE 输入通道，不受影响；确需 U 盘等 USB 映射需另装 libusb/WinUSB 驱动后再开启
+- USB 重定向依赖 UsbDk 驱动（安装包自动安装）；若 UsbDk 未装/装失败，remote-viewer 会报「USB 重新定向错误 ... Operation not supported or unimplemented on this platform [-12]」，此时把 `[AdditionalParameters]` 的 `enable-usbredir` 改 `false` 可关掉
