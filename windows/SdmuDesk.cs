@@ -85,7 +85,7 @@ namespace SdmuDesk
             iniPath = Path.Combine(baseDir, "kiosk.ini");
             logPath = Path.Combine(baseDir, "sdmudesk.log");
 
-            Text = "教学桌面 SdmuDesk";
+            Text = "山东管理学院 实验实训中心 · 教学桌面";
             StartPosition = FormStartPosition.Manual;
             BackColor = Color.FromArgb(43, 51, 49);
             KeyPreview = true;
@@ -126,18 +126,38 @@ namespace SdmuDesk
             root.Dock = DockStyle.Fill;
             root.ColumnCount = 1;
             root.RowCount = 3;
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 16F));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 70F));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 20F));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 66F));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 14F));
             root.BackColor = BackColor;
+
+            // 标题区: 第一行 学校+中心 (大字), 第二行 教学桌面+操作提示 (小字)
+            TableLayoutPanel header = new TableLayoutPanel();
+            header.Dock = DockStyle.Fill;
+            header.ColumnCount = 1;
+            header.RowCount = 2;
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 62F));
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 38F));
+            header.Padding = new Padding(0, 14, 0, 0);
+            header.BackColor = BackColor;
+
+            Label lblOrg = new Label();
+            lblOrg.Dock = DockStyle.Fill;
+            lblOrg.TextAlign = ContentAlignment.MiddleCenter;
+            lblOrg.ForeColor = Color.FromArgb(237, 234, 227);
+            lblOrg.Font = new Font("Microsoft YaHei", 34F, FontStyle.Bold);
+            lblOrg.Text = "山东管理学院  实验实训中心";
+            header.Controls.Add(lblOrg, 0, 0);
 
             lblTitle = new Label();
             lblTitle.Dock = DockStyle.Fill;
             lblTitle.TextAlign = ContentAlignment.MiddleCenter;
-            lblTitle.ForeColor = Color.FromArgb(237, 234, 227);
-            lblTitle.Font = new Font("Microsoft YaHei", 24F, FontStyle.Bold);
-            lblTitle.Text = "教学桌面 · Thin Client\r\n点击电脑开始远程  /  Click a computer to start";
-            root.Controls.Add(lblTitle, 0, 0);
+            lblTitle.ForeColor = Color.FromArgb(168, 181, 176);
+            lblTitle.Font = new Font("Microsoft YaHei", 20F);
+            lblTitle.Text = "教学桌面 · 点击电脑开始远程";
+            header.Controls.Add(lblTitle, 0, 1);
+
+            root.Controls.Add(header, 0, 0);
 
             pnlTargets = new FlowLayoutPanel();
             pnlTargets.Dock = DockStyle.Fill;
@@ -162,14 +182,14 @@ namespace SdmuDesk
             lblStatus.TextAlign = ContentAlignment.MiddleLeft;
             lblStatus.ForeColor = Color.FromArgb(168, 181, 176);
             lblStatus.Font = new Font("Microsoft YaHei", 11F);
-            lblStatus.Text = "就绪 / ready";
+            lblStatus.Text = "就绪";
             bottom.Controls.Add(lblStatus, 0, 0);
 
-            btnShutdown = MakeFooterButton("关闭电脑 / Shutdown", Color.FromArgb(166, 94, 94));
+            btnShutdown = MakeFooterButton("关闭电脑", Color.FromArgb(166, 94, 94));
             btnShutdown.Click += delegate { Shutdown(); };
             bottom.Controls.Add(btnShutdown, 1, 0);
 
-            btnExit = MakeFooterButton("退出 / Exit", Color.FromArgb(70, 84, 82));
+            btnExit = MakeFooterButton("退出", Color.FromArgb(70, 84, 82));
             btnExit.Click += delegate { ExitKiosk(); };
             bottom.Controls.Add(btnExit, 2, 0);
 
@@ -223,18 +243,18 @@ namespace SdmuDesk
                 hint.AutoSize = true;
                 hint.ForeColor = Color.FromArgb(237, 234, 227);
                 hint.Font = new Font("Microsoft YaHei", 13F);
-                hint.Text = "还没有配置远程电脑 / no targets configured\r\n" +
-                            "请编辑 / edit: " + iniPath + "\r\n" +
-                            "格式 / format: 名称|主机|用户名|密码  (回车保存后按 F5 刷新)";
+                hint.Text = "还没有配置远程电脑\r\n" +
+                            "请把 PVE 配置 ini 放进 targets 文件夹：" + Path.Combine(baseDir, "targets") + "\r\n" +
+                            "每个 ini 是一台电脑，文件名就是卡片上显示的名字；放好后按 F5 刷新";
                 pnlTargets.Controls.Add(hint);
-                lblStatus.Text = "未配置 / not configured";
+                lblStatus.Text = "未配置";
                 return;
             }
             foreach (Target t in targets)
             {
                 pnlTargets.Controls.Add(MakeTargetButton(t));
             }
-            lblStatus.Text = "共 " + targets.Count + " 台电脑 / " + targets.Count + " computers — 就绪 / ready";
+            lblStatus.Text = "共 " + targets.Count + " 台电脑 — 就绪";
         }
 
         // ---------- 配置 / config ----------
@@ -313,7 +333,7 @@ namespace SdmuDesk
                     RunHidden("cmdkey.exe", "/generic:TERMSRV/" + t.Host + " /user:" + t.User + " /pass:" + t.Pass);
                 }
 
-                lblStatus.Text = "正在连接 / connecting: " + t.Name + " (" + t.Host + ") ...";
+                lblStatus.Text = "正在连接：" + t.Name + " (" + t.Host + ") ...";
                 Log("connect " + t.Name + " " + t.Host);
                 Hide();
                 Application.DoEvents();
@@ -327,7 +347,7 @@ namespace SdmuDesk
                 Show();
                 WindowState = FormWindowState.Maximized;
                 Activate();
-                lblStatus.Text = "已断开 / disconnected: " + t.Name + "  (再次点击即可重连 / click again to reconnect)";
+                lblStatus.Text = "已断开：" + t.Name + "  （再次点击即可重连）";
                 Log("disconnected " + t.Host + " rc=" + rc);
             }
             catch (Exception ex)
@@ -336,8 +356,8 @@ namespace SdmuDesk
                 WindowState = FormWindowState.Maximized;
                 Log("connect error: " + ex.Message);
                 MessageBox.Show(
-                    "无法启动远程桌面 / cannot start the RDP client\r\n" + ex.Message,
-                    "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "无法启动远程桌面\r\n" + ex.Message,
+                    "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -441,19 +461,19 @@ namespace SdmuDesk
                 }
                 if (cfg == null || string.IsNullOrEmpty(cfg.Host))
                 {
-                    MessageBox.Show("找不到 PVE 配置或缺少 hostpool / cannot find PVE config or hostpool: " + t.PveIni, "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("找不到 PVE 配置或缺少 hostpool：" + t.PveIni, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
                 if (string.IsNullOrEmpty(cfg.Host) || cfg.TokenName.Length == 0 || cfg.TokenValue.Length == 0)
                 {
-                    MessageBox.Show("PVE 配置不完整(hostpool/token) / incomplete PVE config: " + iniPath, "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("PVE 配置不完整(hostpool/token)：" + iniPath, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
                 string baseUrl = "https://" + cfg.Host + ":" + cfg.Port;
                 string auth = "PVEAPIToken=" + cfg.User + "@" + cfg.Backend + "!" + cfg.TokenName + "=" + cfg.TokenValue;
                 ServicePointManager.ServerCertificateValidationCallback = delegate(object s, X509Certificate cert, X509Chain chain, SslPolicyErrors errs) { return true; };
 
-                lblStatus.Text = "正在连接 PVE / contacting PVE: " + cfg.Host + " ...";
+                lblStatus.Text = "正在连接 PVE：" + cfg.Host + " ...";
                 Application.DoEvents();
 
                 JavaScriptSerializer js = new JavaScriptSerializer();
@@ -477,7 +497,7 @@ namespace SdmuDesk
                 }
                 if (nodeName == null)
                 {
-                    MessageBox.Show("PVE 上找不到 VMID " + t.Vmid + " / VMID not found on PVE", "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("PVE 上找不到 VMID " + t.Vmid, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
                 Dictionary<string, object> sp = (Dictionary<string, object>)js.DeserializeObject(
@@ -496,16 +516,16 @@ namespace SdmuDesk
                 }
                 string vv = Path.Combine(baseDir, "sdmudesk_" + t.Vmid + ".vv");
                 File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
-                if (optIniDebug) MessageBox.Show("SPICE 连接参数 / vv content (" + vv + "):\r\n\r\n" + sb.ToString(), "inidebug", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (optIniDebug) MessageBox.Show("SPICE 连接参数 (" + vv + "):\r\n\r\n" + sb.ToString(), "调试信息", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 string rv = EnsureRemoteViewer();
                 if (rv == null)
                 {
-                    MessageBox.Show("未找到 remote-viewer.exe / remote-viewer not found\r\n请安装 virt-viewer for Windows, 或把 remote-viewer.exe 放到本目录",
-                        "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("未找到 remote-viewer.exe\r\n请安装 virt-viewer for Windows，或把 remote-viewer.exe 放到本目录",
+                        "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
-                lblStatus.Text = "正在连接 / connecting: " + t.Name + " (VM " + t.Vmid + ") ...";
+                lblStatus.Text = "正在连接：" + t.Name + " (VM " + t.Vmid + ") ...";
                 Log("spice connect " + t.Name + " vmid=" + t.Vmid + " node=" + nodeName);
                 Hide();
                 Application.DoEvents();
@@ -515,7 +535,7 @@ namespace SdmuDesk
                 Show();
                 WindowState = FormWindowState.Maximized;
                 Activate();
-                lblStatus.Text = "已断开 / disconnected: " + t.Name + "  (再次点击即可重连 / click again to reconnect)";
+                lblStatus.Text = "已断开：" + t.Name + "  （再次点击即可重连）";
                 Log("spice disconnected vmid=" + t.Vmid + " rc=" + p.ExitCode);
             }
             catch (Exception ex)
@@ -523,7 +543,7 @@ namespace SdmuDesk
                 Show();
                 WindowState = FormWindowState.Maximized;
                 Log("spice error: " + ex.Message);
-                MessageBox.Show("SPICE 连接失败 / SPICE connection failed\r\n" + ex.Message, "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("SPICE 连接失败\r\n" + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -596,7 +616,7 @@ namespace SdmuDesk
             string target = Path.Combine(baseDir, "rv");
             try { Directory.CreateDirectory(target); }
             catch (Exception ex) { Log("mkdir rv failed: " + ex.Message); return null; }
-            lblStatus.Text = "首次运行: 正在解压 SPICE 客户端(约 1 分钟, 只需一次) / extracting SPICE client, one-time ...";
+            lblStatus.Text = "首次运行：正在解压 SPICE 客户端（约 1 分钟，只需一次）...";
             Application.DoEvents();
             try
             {
@@ -648,8 +668,8 @@ namespace SdmuDesk
         void Shutdown()
         {
             DialogResult r = MessageBox.Show(
-                "确定关闭这台瘦客户机吗?\r\nShut down this thin client?",
-                "关闭电脑 / Shutdown", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                "确定关闭这台瘦客户机吗？",
+                "关闭电脑", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (r != DialogResult.Yes) return;
             Log("shutdown requested");
             try { Process.Start("shutdown.exe", "/s /t 0 /f"); }
@@ -659,8 +679,8 @@ namespace SdmuDesk
         void ExitKiosk()
         {
             DialogResult r = MessageBox.Show(
-                "退出本程序?\r\nExit the kiosk shell?",
-                "退出 / Exit", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                "退出本程序？",
+                "退出", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (r == DialogResult.Yes)
             {
                 Log("exit requested");
@@ -674,7 +694,7 @@ namespace SdmuDesk
             {
                 LoadTargets();
                 RenderTargets();
-                lblStatus.Text = "配置已重新加载 / config reloaded";
+                lblStatus.Text = "配置已重新加载";
                 e.Handled = true;
             }
             else if (e.Control && e.Alt && e.KeyCode == Keys.Q)
