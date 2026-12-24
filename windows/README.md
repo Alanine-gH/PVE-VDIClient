@@ -58,11 +58,12 @@ SPICE：读 PVE 配置 → HTTPS（强制 TLS 1.2，自签证书忽略校验）�
 - `KioskDesk-Setup.exe`：隔离目录安装成功 → 7361 个文件（payload 7360 + uninstall.bat），约 7 秒，日志 `DoWork done`
 - 客户端：点击「明志楼」→ `spice connect 明志楼 vmid=101 node=sdmu` → `remote-viewer.exe` 进程启动
 - PVE API：9.2.2 / 节点 sdmu / VM 101·100·102 / spiceproxy OK
+- KioskDesk 改用 .NET 4.x 编译（csc v4.0.30319）：TLS 1.2 在 .NET 4.5+ 运行时可用；安装程序本体仍为 .NET 3.5 以兼容更老的系统
 - 未在开发机验证：Windows 7 实机、SPICE 画面（本机为 Win11）
 
 ## 已知限制
 
-- WIN7 SP1 需启用 .NET Framework 3.5（系统自带）
+- **需要 .NET Framework 4.5+**（KioskDesk 用 .NET 4.x 编译：PVE 9 只接受 TLS 1.2，而 .NET 3.5 在 Win7 上无法开启 TLS 1.2 → 连接会报「基础连接已经关闭: 发送时发生错误」）。Win7 SP1 请安装 .NET Framework 4.5 或 4.8；Windows 10/11 通常已自带
 - 未做代码签名：SmartScreen 对每个新 exe 首次提示一次
 - 安装程序写 `HKCU\...\Run` 在受限沙箱里被拒（测试环境现象）；普通用户会话可写
 - `KIOSKDESK_HOME` 环境变量可覆盖安装目录（默认 `%LOCALAPPDATA%\KioskDesk`）

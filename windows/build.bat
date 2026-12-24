@@ -1,14 +1,14 @@
 @echo off
-rem KioskDesk build - .NET Framework 3.5 csc (ships with Windows 7)
+rem KioskDesk build - .NET Framework 4.x csc (required: TLS 1.2 for PVE API on Windows 7; .NET 3.5 cannot do TLS 1.2)
 rem 产出两个架构: KioskDesk-x86.exe (32位, 32/64 位系统都能跑) 和 KioskDesk-x64.exe (仅 64 位)
 rem 用法: 双击 build.bat
 setlocal
 cd /d "%~dp0"
 
-set "CSC=%SystemRoot%\Microsoft.NET\Framework64\v3.5\csc.exe"
-if not exist "%CSC%" set "CSC=%SystemRoot%\Microsoft.NET\Framework\v3.5\csc.exe"
+set "CSC=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if not exist "%CSC%" set "CSC=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
 if not exist "%CSC%" (
-    echo [FAIL] .NET Framework 3.5 csc.exe not found. Install .NET Framework 3.5 and retry.
+    echo [FAIL] .NET Framework 4.x csc.exe not found. Install .NET Framework 4.5+ and retry.
     exit /b 1
 )
 

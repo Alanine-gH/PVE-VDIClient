@@ -97,8 +97,7 @@ namespace KioskInstaller
             // 允许用环境变量覆盖(测试/自定义); 否则 %LOCALAPPDATA%\KioskDesk
             string ov = Environment.GetEnvironmentVariable("KIOSKDESK_HOME");
             if (!string.IsNullOrEmpty(ov)) return ov;
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KioskDesk");
+            return "C:\\KioskDesk";   // 固定目录(管理员安装) / fixed path
         }
 
         public InstallerForm()
@@ -171,8 +170,53 @@ namespace KioskInstaller
             catch { }
         }
 
+        static int GetDotNetRelease()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"))
+                {
+                    if (k == null) return 0;
+                    object v = k.GetValue("Release");
+                    if (v == null) return 0;
+                    return Convert.ToInt32(v);
+                }
+            }
+            catch { return 0; }
+        }
+
+        void EnsureDotNet()
+        {
+            int rel = GetDotNetRelease();
+            Log("dotnet4 release=" + rel);
+            if (rel >= 378389) return;   // .NET Framework 4.5+ already present
+            SetStatus("首次安装: 正在安装 .NET Framework 4.8 (3-5 分钟) / installing .NET Framework 4.8 ...");
+            string exe = Path.Combine(Path.GetTempPath(), "ndp48-offline.exe");
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("NDP48"))
+            {
+                if (s == null) throw new Exception("NDP48 resource missing");
+                using (FileStream fs = File.Create(exe))
+                {
+                    byte[] b = new byte[65536]; int r;
+                    while ((r = s.Read(b, 0, b.Length)) > 0) fs.Write(b, 0, r);
+                }
+            }
+            ProcessStartInfo psi = new ProcessStartInfo(exe, "/q /norestart");
+            psi.UseShellExecute = true;
+            Process p = Process.Start(psi);
+            p.WaitForExit();
+            Log("ndp48 exit=" + p.ExitCode);
+            try { File.Delete(exe); } catch { }
+            if (GetDotNetRelease() < 378389) throw new Exception(".NET Framework 4.8 install failed, exit=" + p.ExitCode);
+        }
+
+        void SetStatus(string text)
+        {
+            try { BeginInvoke(new MethodInvoker(delegate { lbl.Text = text; })); } catch { }
+        }
         void DoInstall()
         {
+            EnsureDotNet();
             byte[] payload;
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("KioskDeskPayload"))
             {

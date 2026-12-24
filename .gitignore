@@ -24,3 +24,7 @@ windows/kioskdesk.log
 windows/kioskdesk_*.vv
 windows/kioskdesk_*.rdp
 windows/KioskDeskSetup.log
+# Windows 二进制走 GitHub Releases, 不进仓库 / Windows binaries are published via Releases
+windows/*.exe
+windows/VirtViewer v11.0-256/
+*.zip
