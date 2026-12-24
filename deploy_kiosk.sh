@@ -704,24 +704,40 @@ EOF
 systemctl daemon-reload
 systemctl enable getty@tty1 2>/dev/null || true
 
-# 2) tty1 登录后自动 startx(带失败熔断: 连续失败 3 次就停在文本终端) / auto startx with breaker
+# 2) tty1 登录后自动 startx(失败熔断 + 45s 看门狗: 桌面卡死时杀 X 回终端) / auto startx with breaker + watchdog
 cat > "${KIOSK_HOME}/.bash_profile" <<EOF
 # PVE-VDIClient kiosk (deploy_kiosk.sh, startx mode)
 # 保留用户环境(PATH 等), 避免只读 .bash_profile 而丢掉 ~/.profile
 [ -f "\$HOME/.profile" ] && . "\$HOME/.profile"
-if [ -z "\$DISPLAY" ] && [ "\$(tty 2>/dev/null)" = "/dev/tty1" ] \\
-   && command -v startx >/dev/null 2>&1; then
+if [ -z "\$DISPLAY" ] && [ "\$(tty 2>/dev/null)" = "/dev/tty1" ] && command -v startx >/dev/null 2>&1; then
     _failfile="\$HOME/.startx-fail"
     _n=\$(cat "\$_failfile" 2>/dev/null || echo 0)
     if [ "\${_n:-0}" -ge 3 ] 2>/dev/null; then
         echo ""
         echo "startx 已连续失败 \${_n} 次, 停止自动启动, 停在文本终端"
         echo "startx failed \${_n} times; auto-start disabled, staying in text console"
-        echo "看日志/read log: cat ~/xinit.log  修复后/fix then: rm -f \$_failfile && startx"
+        echo "看日志/read log: cat ~/xinit.log  修复后/fix then: rm -f ~/.startx-fail && startx"
     else
         [ -w /tmp ] && rm -f /tmp/.X0-lock 2>/dev/null
         [ -f "\$HOME/.Xauthority" ] && chmod 600 "\$HOME/.Xauthority" 2>/dev/null
-        startx
+        # 看门狗: X 起来后 45 秒内没有窗口管理器/终端 = 桌面卡死(黑屏+光标+键盘无响应)
+        # 这时 startx 不会自己返回, 熔断永远不触发 -> 主动杀 X 把终端还给人
+        startx &
+        _sxpid=\$!
+        (
+            _i=0
+            while [ \$_i -lt 45 ]; do
+                if pgrep -x xfwm4 >/dev/null 2>&1 || pgrep -x openbox >/dev/null 2>&1 \
+                   || pgrep -x xterm >/dev/null 2>&1 || pgrep -x icewm >/dev/null 2>&1; then
+                    exit 0
+                fi
+                sleep 1
+                _i=\$((_i + 1))
+            done
+            echo "[watchdog] no window manager after 45s -> killing X" >> "\$HOME/xinit.log"
+            pkill -x Xorg 2>/dev/null || true
+        ) &
+        wait \$_sxpid
         _rc=\$?
         if [ "\$_rc" -ne 0 ]; then
             echo \$((_n + 1)) > "\$_failfile" 2>/dev/null
