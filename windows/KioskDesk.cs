@@ -60,15 +60,42 @@ namespace KioskDesk
         private Label lblStatus;
         private Button btnShutdown;
         private Button btnExit;
+        private bool optKiosk = true;
+        private bool optFullscreen = true;
+        private bool optViewerKiosk = false;
+        private bool optIniDebug = false;
+        private PveCfg inlinePve = null;
 
         private const string DefaultIni =
 "# KioskDesk 配置 / configuration\r\n" +
-"# 每行一台远程电脑, 用 | 分隔: 名称|主机IP或名字|用户名(可空)|密码(可空)\r\n" +
-"# one computer per line: Name|Host|User(optional)|Password(optional)\r\n" +
-"# 以 # 或 ; 开头为注释 / lines starting with # or ; are comments\r\n" +
-"# 示例 / examples (取消注释并改成你的 IP / uncomment and edit):\r\n" +
-"# 教学机A|192.168.3.101|student|\r\n" +
-"# 教学机B|192.168.3.102|student|\r\n";
+"# 所有参数都在这里改, 改完按 F5 重新加载 / edit here, F5 reloads\r\n" +
+"\r\n" +
+"[General]\r\n" +
+"kiosk = True\r\n" +
+"fullscreen = True\r\n" +
+"# True=remote-viewer --kiosk (无菜单); False=--full-screen (顶部菜单含 Disconnect)\r\n" +
+"viewer_kiosk = False\r\n" +
+"inidebug = False\r\n" +
+"# guest_type / page_size 仅 Linux vdiclient 使用, Windows 忽略\r\n" +
+"guest_type = both\r\n" +
+"page_size = 10\r\n" +
+"\r\n" +
+"[Hosts.PVE]\r\n" +
+"hostpool = {\r\n" +
+"               \"172.30.1.13\" : 8006\r\n" +
+"           }\r\n" +
+"auth_backend = pam\r\n" +
+"user = root\r\n" +
+"token_name = mingzhi\r\n" +
+"token_value = YOUR_TOKEN_VALUE\r\n" +
+"auto_vmid = 101\r\n" +
+"\r\n" +
+"[SpiceProxyRedirect]\r\n" +
+"sdmu.edu.cn:3128 = 172.30.1.13:3128\r\n" +
+"\r\n" +
+"[Targets]\r\n" +
+"# SPICE: 名称|@PVE|VMID    RDP: 名称|主机|用户名|密码\r\n" +
+"1 = 明志楼|@PVE|101\r\n";
 
         public MainForm()
         {
@@ -77,19 +104,37 @@ namespace KioskDesk
             logPath = Path.Combine(baseDir, "kioskdesk.log");
 
             Text = "教学桌面 KioskDesk";
-            FormBorderStyle = FormBorderStyle.None;
-            WindowState = FormWindowState.Maximized;
             StartPosition = FormStartPosition.Manual;
-            Bounds = Screen.PrimaryScreen.Bounds;
             BackColor = Color.FromArgb(43, 51, 49);
             KeyPreview = true;
 
+            LoadTargets();          // 先读配置(kiosk/fullscreen 选项) / load options first
+            ApplyWindowMode();
             BuildLayout();
-            LoadTargets();
             RenderTargets();
 
             KeyDown += OnKeyDown;
             Log("start, targets=" + targets.Count);
+        }
+
+        void ApplyWindowMode()
+        {
+            if (optKiosk)
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Maximized;
+            }
+            else if (optFullscreen)
+            {
+                FormBorderStyle = FormBorderStyle.Sizable;
+                WindowState = FormWindowState.Maximized;
+            }
+            else
+            {
+                FormBorderStyle = FormBorderStyle.Sizable;
+                WindowState = FormWindowState.Normal;
+                Size = new Size(1000, 700);
+            }
         }
 
         // ---------- 界面 / layout ----------
@@ -219,46 +264,98 @@ namespace KioskDesk
                 catch { }
             }
             targets.Clear();
+            inlinePve = null;
             if (!File.Exists(iniPath)) return;
             try
             {
-                foreach (string raw in File.ReadAllLines(iniPath, Encoding.UTF8))
+                string[] lines = File.ReadAllLines(iniPath, Encoding.UTF8);
+                string section = "";
+                PveCfg cfg = new PveCfg();
+                bool havePve = false;
+                foreach (string raw in lines)
                 {
                     string line = raw.Trim();
                     if (line.Length == 0) continue;
                     if (line.StartsWith("#") || line.StartsWith(";")) continue;
-                    string[] p = line.Split('|');
-                    if (p.Length < 2) continue;
-                    Target t = new Target();
-                    t.Name = p[0].Trim();
-                    string col2 = p[1].Trim();
-                    if (col2.StartsWith("@"))
+                    if (line.StartsWith("[") && line.EndsWith("]"))
                     {
-                        // SPICE: 名称|@pve配置文件名|VMID
-                        t.Kind = "spice";
-                        t.PveIni = col2.Substring(1).Trim();
-                        int vm = 0;
-                        if (p.Length > 2) int.TryParse(p[2].Trim(), out vm);
-                        t.Vmid = vm;
-                        t.Host = "VM " + vm;
+                        section = line.Substring(1, line.Length - 2).Trim().ToLower();
+                        continue;
                     }
-                    else
+                    int eq = line.IndexOf('=');
+                    if (section == "general")
                     {
-                        t.Host = col2;
-                        t.User = p.Length > 2 ? p[2].Trim() : "";
-                        t.Pass = p.Length > 3 ? p[3].Trim() : "";
+                        if (eq < 0) continue;
+                        string k = line.Substring(0, eq).Trim().ToLower();
+                        string v = line.Substring(eq + 1).Trim().ToLower();
+                        bool b = (v == "true" || v == "1" || v == "yes" || v == "on");
+                        if (k == "kiosk") optKiosk = b;
+                        else if (k == "fullscreen") optFullscreen = b;
+                        else if (k == "viewer_kiosk") optViewerKiosk = b;
+                        else if (k == "inidebug") optIniDebug = b;
+                        continue;
                     }
-                    if (t.Host.Length == 0) continue;
-                    if (t.Name.Length == 0) t.Name = t.Host;
-                    targets.Add(t);
+                    if (section == "hosts.pve")
+                    {
+                        havePve = true;
+                        if (eq < 0) continue;
+                        string k = line.Substring(0, eq).Trim().ToLower();
+                        string v = line.Substring(eq + 1).Trim();
+                        if (k == "user") cfg.User = v;
+                        else if (k == "auth_backend") cfg.Backend = v;
+                        else if (k == "token_name") cfg.TokenName = v;
+                        else if (k == "token_value") cfg.TokenValue = v;
+                        continue;
+                    }
+                    if (section == "spiceproxyredirect")
+                    {
+                        if (eq > 0) cfg.Redirect[line.Substring(0, eq).Trim().ToLower()] = line.Substring(eq + 1).Trim();
+                        continue;
+                    }
+                    if (section == "targets")
+                    {
+                        if (eq > 0) line = line.Substring(eq + 1).Trim();
+                        AddTargetLine(line);
+                        continue;
+                    }
+                    if (section.Length == 0)
+                    {
+                        AddTargetLine(line);   // 旧格式: 纯目标行 / legacy target lines
+                    }
                 }
+                Match m = Regex.Match(string.Join("\n", lines), "\"([0-9A-Za-z\\.\\-]+)\"\\s*:\\s*(\\d{2,5})");
+                if (m.Success) { cfg.Host = m.Groups[1].Value; cfg.Port = int.Parse(m.Groups[2].Value); }
+                if (havePve && !string.IsNullOrEmpty(cfg.Host)) inlinePve = cfg;
             }
-            catch (Exception ex)
-            {
-                Log("ini read error: " + ex.Message);
-            }
+            catch (Exception ex) { Log("ini read error: " + ex.Message); }
         }
 
+        void AddTargetLine(string line)
+        {
+            string[] p = line.Split('|');
+            if (p.Length < 2) return;
+            Target t = new Target();
+            t.Name = p[0].Trim();
+            string col2 = p[1].Trim();
+            if (col2.StartsWith("@"))
+            {
+                t.Kind = "spice";
+                t.PveIni = col2.Substring(1).Trim();
+                int vm = 0;
+                if (p.Length > 2) int.TryParse(p[2].Trim(), out vm);
+                t.Vmid = vm;
+                t.Host = "VM " + vm;
+            }
+            else
+            {
+                t.Host = col2;
+                t.User = p.Length > 2 ? p[2].Trim() : "";
+                t.Pass = p.Length > 3 ? p[3].Trim() : "";
+            }
+            if (t.Host.Length == 0) return;
+            if (t.Name.Length == 0) t.Name = t.Host;
+            targets.Add(t);
+        }
         // ---------- 动作 / actions ----------
         void ConnectTo(Target t)
         {
@@ -384,13 +481,26 @@ namespace KioskDesk
         {
             try
             {
-                string iniPath = FindPveIni(t.PveIni);
-                if (iniPath == null)
+                PveCfg cfg = null;
+                if (t.PveIni.Equals("@PVE", StringComparison.OrdinalIgnoreCase) || t.PveIni.Equals("PVE", StringComparison.OrdinalIgnoreCase))
                 {
-                    MessageBox.Show("找不到 PVE 配置 / cannot find PVE config: " + t.PveIni, "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
+                    cfg = inlinePve;
+                    if (cfg == null)
+                    {
+                        MessageBox.Show("kiosk.ini 缺少 [Hosts.PVE] 或 hostpool / missing [Hosts.PVE] in kiosk.ini", "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
                 }
-                PveCfg cfg = LoadPve(iniPath);
+                else
+                {
+                    string iniPath = FindPveIni(t.PveIni);
+                    if (iniPath == null)
+                    {
+                        MessageBox.Show("找不到 PVE 配置 / cannot find PVE config: " + t.PveIni, "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                    cfg = LoadPve(iniPath);
+                }
                 if (string.IsNullOrEmpty(cfg.Host) || cfg.TokenName.Length == 0 || cfg.TokenValue.Length == 0)
                 {
                     MessageBox.Show("PVE 配置不完整(hostpool/token) / incomplete PVE config: " + iniPath, "错误 / Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -443,6 +553,7 @@ namespace KioskDesk
                 }
                 string vv = Path.Combine(baseDir, "kioskdesk_" + t.Vmid + ".vv");
                 File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
+                if (optIniDebug) MessageBox.Show("SPICE 连接参数 / vv content (" + vv + "):\r\n\r\n" + sb.ToString(), "inidebug", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 string rv = EnsureRemoteViewer();
                 if (rv == null)
@@ -455,7 +566,8 @@ namespace KioskDesk
                 Log("spice connect " + t.Name + " vmid=" + t.Vmid + " node=" + nodeName);
                 Hide();
                 Application.DoEvents();
-                Process p = Process.Start(new ProcessStartInfo(rv, "--full-screen \"" + vv + "\""));   // 全屏但保留顶部菜单(含 Disconnect) / fullscreen, top toolbar available
+                string rvMode = optViewerKiosk ? "--kiosk" : "--full-screen";   // viewer_kiosk=True 无菜单; False 顶部菜单可断开
+                Process p = Process.Start(new ProcessStartInfo(rv, rvMode + " \"" + vv + "\""));
                 p.WaitForExit();
                 Show();
                 WindowState = FormWindowState.Maximized;

@@ -31,19 +31,39 @@
 
 SPICE 走 `--full-screen`（全屏、保留顶部菜单，能断开）；RDP 走 `mstsc /v:主机 /f`。
 
-## 配置 `kiosk.ini`
+## 配置 `kiosk.ini`（C:\KioskDesk\kiosk.ini，改完按 F5 重新加载）
 
+所有参数都在 ini 里：IP、端口、token、vmid、界面选项。
+
+```ini
+[General]
+kiosk = True              ; True=无边框全屏 kiosk 壳; False=普通窗口
+fullscreen = True         ; 窗口全屏
+viewer_kiosk = False      ; True=remote-viewer --kiosk(无菜单)  False=--full-screen(顶部菜单含 Disconnect)
+inidebug = False          ; True=连接前弹出生成的 .vv 内容(调试)
+guest_type = both         ; 仅 Linux vdiclient 使用, Windows 忽略
+page_size = 10            ; 仅 Linux vdiclient 使用, Windows 忽略
+
+[Hosts.PVE]
+hostpool = {              ; PVE 地址:端口 (跨行 JSON)
+               "172.30.1.13" : 8006
+           }
+auth_backend = pam
+user = root
+token_name = mingzhi
+token_value = <你的 Token 值>
+auto_vmid = 101
+
+[SpiceProxyRedirect]
+sdmu.edu.cn:3128 = 172.30.1.13:3128
+
+[Targets]
+1 = 明志楼|@PVE|101       ; SPICE: 名称|@PVE|VMID (用上面 [Hosts.PVE])
+; 2 = 教学机|192.168.3.101|student|   ; RDP: 名称|主机|用户名|密码
 ```
-# SPICE (PVE 虚拟机):  名称|@pve配置文件名|VMID
-明志楼|@mingzhi.ini|101
 
-# RDP 直连:           名称|主机|用户名|密码(可空)
-Windows教学机|192.168.3.101|student|
-```
-
-- `@mingzhi.ini` 指 `C:\KioskDesk\templates\mingzhi.ini`（或 exe 同目录 `templates\`）
-- 改完按 F5 生效
-
+- 旧的 `名称|@mingzhi.ini|VMID` 写法仍兼容（从外部 PVE ini 读参数）
+- 改完配置按 **F5** 立即重新加载（不需要重装、不需要重启）
 ## 源码文件
 
 | 文件 | 作用 |
