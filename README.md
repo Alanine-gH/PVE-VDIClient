@@ -49,6 +49,7 @@ sudo bash linux/deploy_kiosk.sh
 - **目标 = `targets\` 文件夹里的每个 `.ini`**：文件名（去 `.ini`）就是选择页卡片上显示的名字，如 `targets\明志楼.ini` → 「明志楼」；再放一个 `机房B.ini` → 多一张卡片，按 **F5** 重载
 - 每个 `targets\*.ini` 自带全部配置：`[General]`（`kiosk` `fullscreen` `viewer_kiosk` `inidebug`）+ `[Hosts.PVE]`（IP/端口/token/vmid）+ `[SpiceProxyRedirect]`；窗口模式取第一个 ini 的 `[General]`，`viewer_kiosk` / `inidebug` 按所点目标的 ini 生效
 - 选择的 viewer 模式：`viewer_kiosk=False` → `remote-viewer --full-screen`（全屏，鼠标移到屏幕顶部出现工具栏含 **Disconnect**）；`True` → `--kiosk`（无菜单）
+- Windows 版已关闭 USB 重定向（生成的 `.vv` 写 `enable-usbredir=0`）：避免 remote-viewer 自动重定向 USB 设备时弹「USB 重新定向错误」；键盘鼠标不受影响
 - 断开后自动回到本页；页面右下角：**关闭电脑**、**退出**
 - 首次双击若弹「Windows 已保护你的电脑」（SmartScreen，未签名程序）：点**更多信息 → 仍要运行**，同一文件只提示一次
 - 详见 `windows/README.md`

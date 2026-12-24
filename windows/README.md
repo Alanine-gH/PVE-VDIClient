@@ -89,3 +89,4 @@ sdmu.edu.cn:3128 = 172.30.1.13:3128
 - 未签名：SmartScreen 首次提示一次；UAC 仅安装时需要
 - Win7 需 SP1 才能装 .NET 4.8
 - 连接偏慢：首次 TLS 握手 + SPICE 建链；后续可考虑复用连接
+- Windows 版不启用 USB 重定向：生成的 `.vv` 带 `enable-usbredir=0`，避免 remote-viewer 默认自动重定向 USB 设备时弹「USB 重新定向错误 ... Operation not supported or unimplemented on this platform [-12]」。键盘鼠标走 SPICE 输入通道，不受影响；确需 U 盘等 USB 映射需另装 libusb/WinUSB 驱动后再开启

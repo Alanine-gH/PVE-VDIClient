@@ -464,6 +464,10 @@ namespace SdmuDesk
                     if (k == "proxy") v = RewriteProxy(v, cfg);
                     sb.AppendLine(k + "=" + v);
                 }
+                // Windows 瘦客户机不做 USB 重定向：remote-viewer 默认会尝试自动重定向 USB 设备，
+                // 但 Windows 上 libusb 打不开设备，会弹“USB 重新定向错误 ... -12”。
+                // 键盘鼠标走 SPICE 输入通道，不依赖 USB 重定向。如确需 U 盘等 USB 设备映射，再单独开启并装驱动。
+                sb.AppendLine("enable-usbredir=0");
                 string vv = Path.Combine(baseDir, "sdmudesk_" + t.Vmid + ".vv");
                 File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
                 if (cfg.OptIniDebug) MessageBox.Show("SPICE 连接参数 (" + vv + "):\r\n\r\n" + sb.ToString(), "调试信息", MessageBoxButtons.OK, MessageBoxIcon.Information);
