@@ -2,29 +2,37 @@
 
 双击 `KioskDesk-x86.exe` 进入全屏选择页：只列出 `kiosk.ini` 里配置的远程电脑，点击即连（SPICE 或 RDP），断开后自动回到本页；右下角 **关闭电脑 / Shutdown** 与 **退出 / Exit**。
 
-## 一键安装（只需一次）
+## 两种安装方式
 
-1. 右键 **`install.bat` → 以管理员身份运行**。它自动完成：
-   - 拷贝 `KioskDesk-x86.exe` → `C:\KioskDesk\KioskDesk.exe`（连同 `kiosk.ini`、`templates\mingzhi.ini`）
-   - 拷贝随包的 `VirtViewer v11.0-256`（SPICE 客户端，无需安装/下载）
-   - `Unblock-File` 解除“来自网络”锁定
-   - 写入 `HKCU\...\Run\KioskDesk` 开机自启
-2. 重启后自动进入选择页；或双击 `C:\KioskDesk\KioskDesk.exe`。
+### A) 单个安装包（推荐，拷这一个 exe 到别的电脑即可）
 
-> 首次双击若出现蓝色 **“Windows 已保护你的电脑”**（SmartScreen，未签名程序的提示，**不是**管理员权限）：
-> 点 **更多信息 → 仍要运行**。同一个 exe 文件只提示这一次。
+双击 **`KioskDesk-Setup.exe`**（77.8 MB，自带全部内容，无需联网、无需其他文件）：
+
+- 解压到 `%LOCALAPPDATA%\KioskDesk`（约 7360 个文件：KioskDesk.exe、kiosk.ini、templates\mingzhi.ini、VirtViewer v11.0-256\）
+- 写入 `HKCU\...\Run\KioskDesk` 开机自启
+- 生成 `uninstall.bat`（删除自启 + 安装目录）
+- 完成后可点“运行 KioskDesk”
+- **不需要管理员**（HKCU + 用户目录）；首次运行若弹「Windows 已保护你的电脑」→ 更多信息 → 仍要运行（一次）
+
+安装后程序入口：`%LOCALAPPDATA%\KioskDesk\KioskDesk.exe`
+
+### B) 直接运行（从仓库 / 复制 windows 整个文件夹）
+
+`windows\` 目录下已带 `VirtViewer v11.0-256\`，直接双击 `KioskDesk-x86.exe` 就能用；`install.bat`（管理员）可把它拷到 `C:\KioskDesk` 并设开机自启。
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
-| `KioskDesk-x86.exe` | 32 位版（32/64 位系统都能跑，推荐） |
-| `KioskDesk-x64.exe` | 64 位版（仅 64 位系统） |
-| `KioskDesk.cs` | 源码（C# 3 / WinForms，.NET Framework 3.5） |
-| `build.bat` | 重新编译（系统自带 `csc.exe` v3.5） |
-| `install.bat` | 一键安装（管理员运行一次） |
-| `kiosk.ini` | 目标列表（唯一需要改的文件） |
-| `VirtViewer v11.0-256/` | **随包 SPICE 客户端**（官方 virt-viewer 11.0 解压好，无需安装/下载） |
+| `KioskDesk-Setup.exe` | **单文件安装包**（内嵌 payload，双击安装） |
+| `Installer.cs` | 安装程序源码（自解压 zip → %LOCALAPPDATA%\KioskDesk → 写自启） |
+| `KioskDesk-x86.exe` | 32 位客户端（32/64 位系统都能跑） |
+| `KioskDesk-x64.exe` | 64 位客户端（仅 64 位系统） |
+| `KioskDesk.cs` | 客户端源码（C# 3 / WinForms / .NET 3.5） |
+| `kiosk.ini` | 目标列表 |
+| `VirtViewer v11.0-256/` | 随包 SPICE 客户端（官方 virt-viewer 11.0 解压好，含 `bin\remote-viewer.exe`） |
+| `build.bat` | 重建 KioskDesk-x86/x64.exe |
+| `install.bat` | 备用：拷到 C:\KioskDesk 并设自启（管理员） |
 | `app.ico` | exe 图标 |
 
 ## 配置 `kiosk.ini`
@@ -37,28 +45,24 @@
 Windows教学机|192.168.3.101|student|
 ```
 
-- `@mingzhi.ini` 指 `templates\mingzhi.ini`（与 Linux 瘦客户机同一份 PVE 配置）。查找顺序：exe 同目录 → `templates\` → `..\templates\`。
-- 改完配置在界面按 **F5** 重新加载。
+- SPICE 启动 `remote-viewer.exe --kiosk <vv>`：**强制全屏、无工具栏**
+- RDP 用 `mstsc.exe /v:主机 /f`：全屏
+- 断开后自动回到选择页；按 **F5** 重新加载配置
 
 ## 连接原理
 
-| 方式 | 客户端 | 服务端要求 |
-|---|---|---|
-| SPICE（@pve） | 随包的 `remote-viewer.exe`（install.bat 装好） | PVE Token 需 VM.Audit / VM.Console；VM 显示为 SPICE(qxl) |
-| RDP | 系统自带 `mstsc.exe` | 目标机开启远程桌面（deepin/Linux 需 xrdp） |
-
-SPICE 流程：调 PVE API（强制 TLS 1.2，自签证书忽略校验）→ 取 `spiceproxy` 票据 → 按 `SpiceProxyRedirect` 把 proxy 主机名改写为 IP（如 `sdmu.edu.cn:3128 → 172.30.1.13:3128`）→ 生成 `kioskdesk_<vmid>.vv` → 启动 `remote-viewer.exe`。断开后自动回到选择页。
+SPICE：读 PVE 配置 → HTTPS（强制 TLS 1.2，自签证书忽略校验）调 API 取 `spiceproxy` 票据 → 按 `SpiceProxyRedirect` 把 proxy 主机名改写为 IP（`sdmu.edu.cn:3128 → 172.30.1.13:3128`）→ 生成 `kioskdesk_<vmid>.vv` → 启动 `remote-viewer.exe --kiosk` → 退出后回到选择页。
 
 ## 已实测
 
-- `build.bat`：x86 / x64 编译通过（带图标）
-- 启动 → 读 `kiosk.ini` → 显示「明志楼 · VM 101」卡片
-- .NET 3.5 强制 TLS 1.2 后：PVE 9.2.2 版本接口、节点 `sdmu`、VM 101/100/102、`spiceproxy` 票据全部返回成功
-- `virt-viewer` MSI：官方 v11.0（2021-11-18）x86/x64 已解包验证含 `bin\remote-viewer.exe`
-- 未在本机实测：remote-viewer 画面（开发机未安装）、Windows 7 实机
+- `KioskDesk-Setup.exe`：隔离目录安装成功 → 7361 个文件（payload 7360 + uninstall.bat），约 7 秒，日志 `DoWork done`
+- 客户端：点击「明志楼」→ `spice connect 明志楼 vmid=101 node=sdmu` → `remote-viewer.exe` 进程启动
+- PVE API：9.2.2 / 节点 sdmu / VM 101·100·102 / spiceproxy OK
+- 未在开发机验证：Windows 7 实机、SPICE 画面（本机为 Win11）
 
 ## 已知限制
 
-- Windows 7 SP1 需已启用 .NET Framework 3.5（Win7 自带，默认开启）
-- 未做代码签名：SmartScreen 对每个新的 exe 哈希首次提示一次
-- `remote-viewer` 对 Windows 7 的兼容性以 virt-viewer 11.0 官方发布为准，需实机确认
+- WIN7 SP1 需启用 .NET Framework 3.5（系统自带）
+- 未做代码签名：SmartScreen 对每个新 exe 首次提示一次
+- 安装程序写 `HKCU\...\Run` 在受限沙箱里被拒（测试环境现象）；普通用户会话可写
+- `KIOSKDESK_HOME` 环境变量可覆盖安装目录（默认 `%LOCALAPPDATA%\KioskDesk`）

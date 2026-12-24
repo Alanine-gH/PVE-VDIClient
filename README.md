@@ -32,21 +32,22 @@ sudo bash linux/deploy_kiosk.sh
 
 ## Windows 7 瘦客户机
 
+**单个安装包（拷这一个文件到目标电脑即可）**：`windows\KioskDesk-Setup.exe`（77.8 MB，内嵌 KioskDesk.exe、kiosk.ini、mingzhi.ini、VirtViewer 客户端）
+
 ```
-windows\
-  1) 右键 install.bat -> 以管理员身份运行（拷到 C:\KioskDesk、静默装 virt-viewer、设开机自启）
-  2) 双击 C:\KioskDesk\KioskDesk.exe   （或重启自动进入）
+双击 KioskDesk-Setup.exe
+  -> 解压到 %LOCALAPPDATA%\KioskDesk（约 7360 个文件，7 秒）
+  -> 写入 HKCU Run\KioskDesk 开机自启
+  -> 点“运行 KioskDesk”即可；以后重启自动进入
 ```
 
-- 首次双击若弹「Windows 已保护你的电脑」（SmartScreen，未签名程序提示）：点**更多信息 → 仍要运行**，同一文件只提示一次
-- 选择页只列出 `kiosk.ini` 里配置的目标；点击即连；断开后自动回到本页
-- 页面右下角：**关闭电脑 / Shutdown**（shutdown /s）、**退出 / Exit**
-- 32 位系统用 `KioskDesk-x86.exe`（32/64 位都能跑）；64 位可用 `KioskDesk-x64.exe`
-- 两种连接方式：
-  - **SPICE**（`@mingzhi.ini|VMID`）：走 PVE API 取票据 → `remote-viewer.exe`（`install.bat` 已自动装好 virt-viewer）
-  - **RDP**（`主机|用户名|密码`）：系统自带 `mstsc`，目标机需开远程桌面
+也可以不安装，直接双击 `windows\KioskDesk-x86.exe`（同目录已带 `VirtViewer v11.0-256\`）。
+`install.bat`（管理员）可把整套拷到 `C:\KioskDesk` 并设自启。
+
+- 选择页只列出 `kiosk.ini` 里配置的目标；点击即连（SPICE 用 `remote-viewer --kiosk` 强制全屏 / RDP 用 `mstsc /f`）；断开后自动回到本页
+- 页面右下角：**关闭电脑 / Shutdown**、**退出 / Exit**；**F5** 重载配置
+- 首次双击若弹「Windows 已保护你的电脑」（SmartScreen，未签名程序）：点**更多信息 → 仍要运行**，同一文件只提示一次
 - 详见 `windows/README.md`
-
 ## 前置条件（Linux）
 
 | 位置 | 要求 |
