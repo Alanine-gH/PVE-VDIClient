@@ -1,7 +1,12 @@
-// SdmuDesk-Setup.exe — standalone installer (C# 3 / .NET 3.5 WinForms)
-// The payload (SdmuDesk.exe + targets\*.ini + VirtViewer) is embedded
-// as a zip resource named "SdmuDeskPayload". Run: double-click; if .NET 4.5+ is missing it installs the embedded .NET 4.8, then extracts to
-// C:\SdmuDesk and registers HKCU\...\Run autostart. Needs admin (manifest requireAdministrator).
+// SdmuDesk 安装核心 — compiled with csc v4.0.30319 (.NET 4.x WinForms) into
+// SdmuDeskSetupCore.exe and embedded in the native Win32 bootstrapper SetupLauncher.cpp
+// (SdmuDesk-Setup.exe). The bootstrapper installs .NET Framework 4.8 first when missing
+// (so this core can also run on a bare Windows 7), then launches this core which:
+//   - extracts the payload (SdmuDesk.exe + targets\*.ini + VirtViewer, resource "SdmuDeskPayload")
+//     to C:\SdmuDesk
+//   - installs the embedded UsbDk MSI (resources UsbDkX64 / UsbDkX86) when missing
+//   - writes HKCU\...\Run autostart, creates uninstall.bat, runs the environment self-check
+// Needs admin (manifest requireAdministrator).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

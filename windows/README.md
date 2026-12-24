@@ -95,12 +95,23 @@ color-depth = 16
 - VM 内未运行 qemu-guest-agent（PVE API 报 `QEMU guest agent is not running`）：Deepin 里执行 `sudo apt install qemu-guest-agent spice-vdagent`，并 `sudo systemctl enable --now qemu-guest-agent spice-vdagentd`（SPICE 动态分辨率/剪贴板/鼠标更顺）
 - 其他：降低 VM 分辨率、关闭 Deepin 桌面特效
 
+## 兼容性：Win7 / Win8 / 32 位 / 64 位
+
+- **`SdmuDesk-Setup.exe` 是原生 Win32 引导**（x86，MSVC v142 静态 CRT，只依赖 user32/gdi32/advapi32/kernel32）：不依赖任何预装 .NET，Win7 SP1、Win8、8.1、10、11 的 32 位和 64 位系统都能直接运行（64 位系统走 WoW64）。它用两套注册表视图读 `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full\Release`：
+  - 缺 .NET 4.5+（裸 Win7 SP1）：解出内嵌的 .NET Framework 4.8 离线安装器（x86/x64 通用），`/q /norestart` 静默安装，再启动安装核心
+  - 已有 .NET 4.5+（Win8 自带 4.5 = 378389；Win8.1 自带 4.5.1 = 378675；Win10/11 自带 4.8）：跳过 .NET，直接启动安装核心
+- 安装核心 `SdmuDeskSetupCore.exe` 用 **csc v4.0.30319（.NET 4.x）** 编译，内嵌在引导里；所以 **Win8 不再要求启用「.NET Framework 3.5」可选功能**（旧版用 .NET 3.5 编译的安装器在 Win8 上默认跑不起来）
+- `SdmuDesk.exe`（x86，.NET 4 编译）32/64 位通用；`remote-viewer.exe`（VirtViewer 11.0，x86）32/64 位通用
+- UsbDk：核心是 AnyCPU 进程——64 位系统为 64 位进程 → 安装 x64 MSI（内含 64 位与 32 位 `UsbDkHelper.dll`）；32 位系统 → 安装 x86 MSI
+- 32 位系统没有 WOW64 注册表视图，引导的 `KEY_WOW64_64KEY` 打不开会自动回退到本机视图
+
 ## 源码文件
 
 | 文件 | 作用 |
 |---|---|
 | `SdmuDesk.cs` | 客户端源码（C# / WinForms；.NET 4.x：TLS 1.2） |
-| `Installer.cs` | 安装程序源码（内嵌 payload.zip + .NET 4.8 离线安装器；检测缺 .NET 则静默安装） |
+| `Installer.cs` | 安装核心源码（.NET 4 编译成 `SdmuDeskSetupCore.exe`，内嵌于 Setup）：解压 payload、装 UsbDk、写自启、环境自检 |
+| `SetupLauncher.cpp` | 原生 Win32 引导源码（`SdmuDesk-Setup.exe`）：检测/安装 .NET 4.8 → 启动安装核心 |
 | `app.manifest` | 安装程序清单（requireAdministrator） |
 | `build.bat` | 用 `csc.exe` v4.0.30319 重建 SdmuDesk-x86/x64.exe |
 | `targets\明志楼.ini` | 目标示例：一台可连接的虚拟机（文件名即卡片名） |
@@ -118,6 +129,6 @@ color-depth = 16
 ## 已知限制
 
 - 未签名：SmartScreen 首次提示一次；UAC 仅安装时需要
-- Win7 需 SP1 才能装 .NET 4.8
+- Win7 需 SP1 才能装 .NET 4.8；Win8 RTM 自带 .NET 4.5（够用），不安装 .NET 4.8（微软的 4.8 不支持 Win8 RTM）
 - 连接偏慢：首次 TLS 握手 + SPICE 建链；后续可考虑复用连接
 - USB 重定向依赖 UsbDk 驱动（安装包自动安装）；若 UsbDk 未装/装失败，remote-viewer 会报「USB 重新定向错误 ... Operation not supported or unimplemented on this platform [-12]」，此时把 `[AdditionalParameters]` 的 `enable-usbredir` 改 `false` 可关掉
