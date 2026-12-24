@@ -1,7 +1,7 @@
-// KioskDesk-Setup.exe — standalone installer (C# 3 / .NET 3.5 WinForms)
-// The payload (KioskDesk.exe + kiosk.ini + templates\mingzhi.ini + VirtViewer) is embedded
-// as a zip resource named "KioskDeskPayload". Run: double-click, it extracts to
-// %LOCALAPPDATA%\KioskDesk and registers HKCU\...\Run autostart. No admin needed.
+// SdmuDesk-Setup.exe — standalone installer (C# 3 / .NET 3.5 WinForms)
+// The payload (SdmuDesk.exe + kiosk.ini + targets\*.ini + VirtViewer) is embedded
+// as a zip resource named "SdmuDeskPayload". Run: double-click, it extracts to
+// %LOCALAPPDATA%\SdmuDesk and registers HKCU\...\Run autostart. No admin needed.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,7 +14,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace KioskInstaller
+namespace SdmuInstaller
 {
     class Entry
     {
@@ -94,15 +94,15 @@ namespace KioskInstaller
 
         static string ResolveTargetDir()
         {
-            // 允许用环境变量覆盖(测试/自定义); 否则 %LOCALAPPDATA%\KioskDesk
-            string ov = Environment.GetEnvironmentVariable("KIOSKDESK_HOME");
+            // 允许用环境变量覆盖(测试/自定义); 否则 %LOCALAPPDATA%\SdmuDesk
+            string ov = Environment.GetEnvironmentVariable("SDMUDESK_HOME");
             if (!string.IsNullOrEmpty(ov)) return ov;
-            return "C:\\KioskDesk";   // 固定目录(管理员安装) / fixed path
+            return "C:\\SdmuDesk";   // 固定目录(管理员安装) / fixed path
         }
 
         public InstallerForm()
         {
-            Text = "KioskDesk 安装程序 / Installer";
+            Text = "SdmuDesk 安装程序 / Installer";
             ClientSize = new Size(540, 210);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
@@ -115,7 +115,7 @@ namespace KioskInstaller
             lbl.Font = new Font("Microsoft YaHei", 11F);
             lbl.TextAlign = ContentAlignment.MiddleLeft;
             lbl.Padding = new Padding(16);
-            lbl.Text = "正在安装 KioskDesk (含 SPICE 客户端) ...\r\nInstalling KioskDesk with bundled SPICE client ...";
+            lbl.Text = "正在安装 SdmuDesk (含 SPICE 客户端) ...\r\nInstalling SdmuDesk with bundled SPICE client ...";
             bar = new ProgressBar();
             bar.Dock = DockStyle.Top;
             bar.Height = 20;
@@ -134,7 +134,7 @@ namespace KioskInstaller
 
         static void Log(string s)
         {
-            try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KioskDeskSetup.log"), DateTime.Now.ToString("HH:mm:ss") + " " + s + "\r\n"); }
+            try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SdmuDeskSetup.log"), DateTime.Now.ToString("HH:mm:ss") + " " + s + "\r\n"); }
             catch { }
         }
 
@@ -152,10 +152,10 @@ namespace KioskInstaller
                     if (err == null)
                     {
                         lbl.Text = "安装完成! 已设置开机自启。\r\nDone. Autostart installed.\r\n" + TargetDir;
-                        btn.Text = "运行 KioskDesk / Run";
+                        btn.Text = "运行 SdmuDesk / Run";
                         btn.Click += delegate
                         {
-                            try { Process.Start(Path.Combine(TargetDir, "KioskDesk.exe")); }
+                            try { Process.Start(Path.Combine(TargetDir, "SdmuDesk.exe")); }
                             catch (Exception ex2) { MessageBox.Show(ex2.Message); }
                             Close();
                         };
@@ -218,7 +218,7 @@ namespace KioskInstaller
         {
             EnsureDotNet();
             byte[] payload;
-            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("KioskDeskPayload"))
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("SdmuDeskPayload"))
             {
                 if (s == null) throw new Exception("payload resource missing");
                 using (MemoryStream ms = new MemoryStream())
@@ -248,14 +248,14 @@ namespace KioskInstaller
             {
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
                 {
-                    k.SetValue("KioskDesk", "\"" + Path.Combine(TargetDir, "KioskDesk.exe") + "\"");
+                    k.SetValue("SdmuDesk", "\"" + Path.Combine(TargetDir, "SdmuDesk.exe") + "\"");
                 }
             }
             catch (Exception ex) { Log("registry autostart failed: " + ex.Message); }
             try
             {
                 File.WriteAllText(Path.Combine(TargetDir, "uninstall.bat"),
-                    "@echo off\r\nreg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v KioskDesk /f\r\n" +
+                    "@echo off\r\nreg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v SdmuDesk /f\r\n" +
                     "rmdir /s /q \"" + TargetDir + "\"\r\n", Encoding.Default);
             }
             catch { }
