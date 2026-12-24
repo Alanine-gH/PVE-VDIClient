@@ -455,7 +455,7 @@ namespace KioskDesk
                 Log("spice connect " + t.Name + " vmid=" + t.Vmid + " node=" + nodeName);
                 Hide();
                 Application.DoEvents();
-                Process p = Process.Start(new ProcessStartInfo(rv, "--kiosk \"" + vv + "\""));   // 强制全屏(无工具栏) / forced fullscreen kiosk
+                Process p = Process.Start(new ProcessStartInfo(rv, "--full-screen \"" + vv + "\""));   // 全屏但保留顶部菜单(含 Disconnect) / fullscreen, top toolbar available
                 p.WaitForExit();
                 Show();
                 WindowState = FormWindowState.Maximized;
