@@ -88,6 +88,13 @@ color-depth = 16
 - 重定向期间该 USB 设备从瘦客户机脱离、进入虚拟机；断开 SPICE 后归还给瘦客户机
 - 不需要 USB 重定向就把这两项改成 `false`（代码默认 `enable-usbredir=0`）
 
+## virt-viewer 11 的 USB 闪退修复（libusb 降级）
+
+- 现象：插入 USB 设备后 remote-viewer 闪退（SPICE 会话关闭，回到选择页）
+- 原因：virt-viewer 11 的 Windows 构建把 libusb 升到 **1.0.24**，USB 重定向时崩溃（上游 issue virt-viewer#61）；v10 的 libusb 1.0.22 正常（v10 另有音频问题，v11 才修好）
+- 处理：`VirtViewer v11.0-256\bin\libusb-1.0.dll` 已替换为 **virt-viewer 10.0 x86 MSI** 里的 libusb 1.0.22（233,686 字节，sha256 `d919ddddebd66184e7e784d4330fefb9d497fb0f665470821da8e6ab676d1fb8`；原 v11 的 1.0.24 是 237,907 字节 / `0eef2a48…`），其余文件保持 v11
+- 该目录不入 git（.gitignore）；补丁随 payload 打进 `SdmuDesk-Setup.exe`。若日后重新解压官方 v11 包，需要再次替换
+
 ## 性能调优（延迟大）
 
 - 客户端：`targets\*.ini` 的 `[AdditionalParameters]` 已设 `disable-effects = all`（关特效）、`color-depth = 16`（16 位色，带宽/渲染减半）；改完按 F5 重连生效；介意画质可删掉 `color-depth` 或改 `32`
