@@ -78,7 +78,7 @@ color-depth = 16
 - PVE 侧：VM 需要音频设备 `audio0: device=ich9-intel-hda,driver=spice`（VM 100 已配置）
 - VM 内：系统要识别到声卡且未静音（Deepin 用 `aplay -l`、音量设置检查）
 - 瘦客户机：需要可用的音频输出设备 + Windows Audio 服务在运行
-- 安装完成时自检并在完成界面 / `SdmuDeskSetup.log` 给出：`.NET 4.5+`、`音频输出设备`、`Windows Audio 服务`、`GStreamer 音频插件`、`驱动异常设备`（WMI）。**声卡驱动属硬件厂商驱动，无法通用内置**；检测到没有音频输出设备时会提示安装声卡驱动
+- 安装完成时自检并在完成界面 / `C:\SdmuDesk\SdmuDeskSetup.log` 给出：`.NET 4.5+`、`音频输出设备`、`Windows Audio 服务`、`GStreamer 音频插件`、`驱动异常设备`（WMI）。**声卡驱动属硬件厂商驱动，无法通用内置**；检测到没有音频输出设备时会提示安装声卡驱动
 
 ## USB 重定向（U 盘等）
 

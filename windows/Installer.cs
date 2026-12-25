@@ -142,7 +142,11 @@ namespace SdmuInstaller
 
         static void Log(string s)
         {
-            try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SdmuDeskSetup.log"), DateTime.Now.ToString("HH:mm:ss") + " " + s + "\r\n"); }
+            try
+            {
+                Directory.CreateDirectory(TargetDir);
+                File.AppendAllText(Path.Combine(TargetDir, "SdmuDeskSetup.log"), DateTime.Now.ToString("HH:mm:ss") + " " + s + "\r\n");
+            }
             catch { }
         }
 
@@ -374,7 +378,15 @@ namespace SdmuInstaller
         static int CountGstPlugins(out string missing)
         {
             string[] need = new string[] { "libgstcoreelements.dll", "libgstaudioconvert.dll", "libgstaudioresample.dll", "libgstaudiorate.dll", "libgstautodetect.dll", "libgstapp.dll", "libgstdirectsound.dll", "libgstdirectsoundsrc.dll" };
-            string dir = Path.Combine(Path.Combine(TargetDir, "lib"), "gstreamer-1.0");
+            // 实际路径: <TargetDir>\VirtViewer v11.0-256\lib\gstreamer-1.0（自动找 VirtViewer* 目录）
+            string dir = Path.Combine(TargetDir, "lib");
+            try
+            {
+                string[] vv = Directory.GetDirectories(TargetDir, "VirtViewer*");
+                if (vv.Length > 0) dir = Path.Combine(vv[0], "lib");
+            }
+            catch { }
+            dir = Path.Combine(dir, "gstreamer-1.0");
             int found = 0;
             StringBuilder miss = new StringBuilder();
             foreach (string f in need)
@@ -392,14 +404,16 @@ namespace SdmuInstaller
             StringBuilder sb = new StringBuilder();
             try
             {
-                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT Name, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0"))
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT Name, ConfigManagerErrorCode, PNPDeviceID FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0"))
                 {
                     foreach (ManagementBaseObject mo in s.Get())
                     {
                         count++;
                         if (sb.Length > 0) sb.Append("; ");
                         object nm = mo["Name"];
+                        object pid = mo["PNPDeviceID"];
                         sb.Append(nm == null ? "(未命名设备)" : nm.ToString());
+                        if (pid != null) sb.Append(" [").Append(pid.ToString()).Append("]");
                         mo.Dispose();
                     }
                 }
