@@ -98,7 +98,7 @@ color-depth = 16
 ## 性能调优（延迟大）
 
 - 客户端：`targets\*.ini` 的 `[AdditionalParameters]` 已设 `disable-effects = all`（关特效）、`color-depth = 16`（16 位色，带宽/渲染减半）；改完按 F5 重连生效；介意画质可删掉 `color-depth` 或改 `32`
-- PVE：VM 101 已通过 API 把 `cores` 从 2 改为 **4**（节点 40 线程、空闲 120 GB）；运行中的进程仍显示 `cpus=2`，需在 PVE 里关机再启动 VM 后生效
+- PVE：VM 101 已通过 API 把 `cores` 2 → **4**、`cpu` `x86-64-v2-AES` → **host**（暴露 AVX2，利于软件渲染）；运行中的进程仍显示 `cpus=2`（ACPI 关机超时未生效），需在 Deepin 里手动重启 VM 或 `qm stop/start` 后生效
 - VM 内未运行 qemu-guest-agent（PVE API 报 `QEMU guest agent is not running`）：Deepin 里执行 `sudo apt install qemu-guest-agent spice-vdagent`，并 `sudo systemctl enable --now qemu-guest-agent spice-vdagentd`（SPICE 动态分辨率/剪贴板/鼠标更顺）
 - 其他：降低 VM 分辨率、关闭 Deepin 桌面特效
 
