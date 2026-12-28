@@ -64,6 +64,7 @@ sudo bash linux/deploy_sdmudesk.sh
 - 选择页中文渲染正常；点击「明志楼-win10」→ 真实打开 VM 103 的 Windows 10 桌面（1920×1080 全屏）→ 结束 viewer 后自动回到选择页，状态显示「已断开：明志楼-win10（再次点击即可重连）」
 - 运行中新增第三个 ini → 按 F5 → 卡片从 2 张变为 3 张
 - 部署脚本 `bash -n` 通过；生成的 `.bash_profile` / `.xinitrc` 通过 `dash -n`
+- 在 **Debian 12 (bookworm) chroot** 中复核：部署脚本的完整 apt 包列表 `apt-get -s install` 全部可解析（rc=0）；gcc 12.2 + GTK3/curl/json-glib 编译成功（60 KB，未 strip）；`--check-targets` 两个目标 PASS
 
 > 旧版 `linux/deploy_kiosk.sh`（lightdm / startx 两种模式 + Python `vdiclient.py`）仍保留在仓库中；本文档上面描述的是新的默认 Linux 版本。
 
