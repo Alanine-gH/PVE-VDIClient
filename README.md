@@ -10,11 +10,13 @@
 | `linux/` | `SdmuDesk-Linux-Setup.run`（Release 单文件安装器）、`installer/`（安装器源码）、`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（源码部署）、`targets/*.ini`（每台 VM 一个配置） | Debian 12 / 13 瘦客户机 |
 | `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`targets\*.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
 | `templates/` | 可选站点模板 `mingyuan.ini`（明远楼 PVE，**含 API Token 明文**，不随安装器安装） | 配置 |
-| `docs/` | 本地维护文档（不入库） | 参考 |
+| `docs/` | 本地维护文档（不入库）：`修改说明.md`、`agents_index.md`、**`SdmuDesk-Linux-Setup-Guide.pdf`（9 页图文部署指南）** 与 `.docx` 源文件 | 参考 |
 
 ## Linux 瘦客户机（Debian 12 / 13）— SdmuDesk 原生选择页
 
 Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows 版 `SdmuDesk` 同样的可视化选择页：开机直接显示目标卡片，点击哪张卡片就投影哪台虚拟机。全部为原生二进制与 Shell 脚本，**不需要 Python、pip 或 venv**。
+
+> 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（9 页，含安装器、选择页、连接虚拟机的实际截图；可编辑源文件为同目录 `.docx`）。
 
 ### 一键安装：Release 单文件安装器（推荐）
 
@@ -22,12 +24,12 @@ Release **`linux-v1.0.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 38 KB，S
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone --depth 1 --branch linux-v1.0.0 https://github.com/Alanine-gH/PVE-VDIClient.git
-cd PVE-VDIClient
+git clone --depth 1 --branch linux-v1.0.0 https://gitee.com/AlanineKong/pve-vdiclient.git
+cd pve-vdiclient
 sudo ./linux/SdmuDesk-Linux-Setup.run
 ```
 
-- GitHub 连接不稳定时用 Gitee 镜像：`git clone --depth 1 --branch linux-v1.0.0 https://gitee.com/AlanineKong/pve-vdiclient.git`
+- GitHub 备选：`git clone --depth 1 --branch linux-v1.0.0 https://github.com/Alanine-gH/PVE-VDIClient.git`（目录为 `PVE-VDIClient`）
 - 也可直接从 GitHub Release 下载同一个文件后运行：`chmod +x SdmuDesk-Linux-Setup.run && sudo ./SdmuDesk-Linux-Setup.run`
 - 不是 root 时，安装器会自动用 `sudo` 重新运行（需要系统已有 sudo；否则请以 root 执行）
 
@@ -94,12 +96,13 @@ sudo bash linux/deploy_sdmudesk.sh
 
 已做的验证（2026-12-27，WSL Ubuntu + Xvfb 1920×1080，真实 PVE 172.30.1.13）：
 
-- 原生二进制 66 KB，`--check-targets` 两个目标均 PASS；`--check-api` 两个目标均 `[OK]`，代理改写为 `http://172.30.1.13:3128`
+- 原生二进制 48 KB（strip 后 48,824 字节），`--check-targets` 两个目标均 PASS；`--check-api` 两个目标均 `[OK]`，代理改写为 `http://172.30.1.13:3128`
 - 选择页中文渲染正常；点击「明志楼-win10」→ 真实打开 VM 103 的 Windows 10 桌面（1920×1080 全屏）→ 结束 viewer 后自动回到选择页，状态显示「已断开：明志楼-win10（再次点击即可重连）」
 - 运行中新增第三个 ini → 按 F5 → 卡片从 2 张变为 3 张
 - 部署脚本 `bash -n` 通过；生成的 `.bash_profile` / `.xinitrc` 通过 `dash -n`
 - 在 **Debian 12 (bookworm) chroot** 中复核：部署脚本的完整 apt 包列表 `apt-get -s install` 全部可解析（rc=0）；gcc 12.2 + GTK3/curl/json-glib 编译成功（60 KB，未 strip）；`--check-targets` 两个目标 PASS
 - **安装器实测**：在 Debian 12 (bookworm) 与 Debian 13 (trixie) 的 minbase chroot 中分别完整运行 `SdmuDesk-Linux-Setup.run`（`SDMU_INSTALL_NO_REBOOT=1`，交互输入 `1`）→ 安装器 rc=0，依赖安装/程序/INI/自启文件/sudoers 全部写入，`ldd` 无缺失库，`--check-api` 两个目标均 `[OK]`；重复运行时已有 INI 保持不变；退出后临时 payload 目录已清理。chroot 没有 systemd，因此第 5 步“开机自启”在 chroot 中显示 WARN（systemctl 无法执行），真实 Debian 系统上会执行 systemd enable 并自动重启（实机重启仍需现场验收）
+- **图文部署指南**：`docs/SdmuDesk-Linux-Setup-Guide.pdf` 共 9 页，含 7 步流程图、安装器首页/进度页、选择页、VM 103 桌面、断开状态的实际截图；已用 Poppler 逐页渲染检查，无空白页、无文字溢出。
 
 ## Windows 7 瘦客户机 — SdmuDesk
 
