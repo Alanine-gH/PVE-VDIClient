@@ -1,30 +1,23 @@
+# 构建产物 / build output
 **/build/
-**/dist/vdiclient
-/dist/*.msi
-/dist/*.wixobj
-/dist/*.wxs
-/dist/*.wixpdb
-**/__pycache__
-*.pyc
-# IDE 状态(可再生, 不入库)
+/dist/
+
+# IDE 状态 / IDE state
 .vs/
 .idea/
-vdiclient.spec
+
+# 本地临时与文档（不入库）/ local scratch and docs
 /temp/
 /AI对话/
 /docs/
-venv/
-.venv/
-vdiclient.ini
-#！# 站点模板含 API Token 明文, 禁止入库 / site templates contain API tokens
-# 反正只在校园网能看，无所谓，入库吧
-！/templates/
-# windows kiosk 运行产物 / runtime artifacts
+
+# Windows 运行产物 / Windows runtime artifacts
 windows/sdmudesk.log
 windows/sdmudesk_*.vv
 windows/sdmudesk_*.rdp
 windows/SdmuDeskSetup.log
-# Windows 二进制走 GitHub Releases, 不进仓库 / Windows binaries are published via Releases
+
+# 大二进制走 Release，不进仓库 / large binaries live on Releases
 windows/*.exe
 windows/VirtViewer v11.0-256/
 *.zip

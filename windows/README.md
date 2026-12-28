@@ -37,7 +37,7 @@ SPICE 走 `--full-screen`（全屏、保留顶部菜单，能断开）；RDP 走
 
 - 现有：`targets\明志楼.ini` → 卡片「明志楼」
 - 再加一台：把另一份 PVE 配置 ini 放进 `targets\`（如 `机房B.ini`）→ 按 **F5** → 选择页出现第二张卡片「机房B」
-- 每个目标 ini 与 Linux 瘦客户机的 `vdiclient.ini` 同格式：
+- 每个目标 ini 与 Linux 版的 `linux/targets/*.ini` 同格式：
 
 ```ini
 [General]
@@ -68,7 +68,6 @@ color-depth = 16
 
 - `kiosk` / `fullscreen`（选择页窗口模式）取 `targets\` 里按文件名排序**第一个** ini 的 `[General]`
 - `viewer_kiosk` / `inidebug` 按你所点那个目标的 ini 的 `[General]` 生效
-- `guest_type` / `page_size` 仅 Linux vdiclient 使用，Windows 忽略
 - `[AdditionalParameters]` 原样透传为 `.vv` 键（与 Linux 同格式，true/false → 1/0）：`disable-effects`、`color-depth`、`enable-usbredir`、`usb-filter` 等；Windows 默认 `enable-usbredir=0`，可被 ini 覆盖
 - 改完任何 ini 按 **F5** 立即重新加载（不用重装、不用重启）
 

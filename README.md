@@ -7,15 +7,14 @@
 
 | 目录 | 内容 | 适用 |
 |---|---|---|
-| `core/` | `vdiclient.py`（旧版 Python 客户端）、`poweroff_watchdog.py`、`requirements.txt`、`vdiclient.ini.template`、图标 | 旧版 Linux 部署仍在使用，保留不动 |
-| `linux/` | **`SdmuDesk-Linux-Setup.run`（Release 单文件安装器）、`installer/`（安装器源码）、`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（源码部署）、`targets/*.ini`（每台 VM 一个配置）**；`deploy_kiosk.sh` / `selfcheck.sh` 为旧版 Python 部署 | Debian 12 / 13 瘦客户机 |
+| `linux/` | `SdmuDesk-Linux-Setup.run`（Release 单文件安装器）、`installer/`（安装器源码）、`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（源码部署）、`targets/*.ini`（每台 VM 一个配置） | Debian 12 / 13 瘦客户机 |
 | `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`targets\*.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
-| `templates/` | 各校区 PVE 配置模板（`mingzhi.ini` 等，**含 API Token 明文**） | 配置 |
+| `templates/` | 可选站点模板 `mingyuan.ini`（明远楼 PVE，**含 API Token 明文**，不随安装器安装） | 配置 |
 | `docs/` | 本地维护文档（不入库） | 参考 |
 
 ## Linux 瘦客户机（Debian 12 / 13）— SdmuDesk 原生选择页
 
-Linux 版已整体重写为 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows 版 `SdmuDesk` 同样的可视化选择页：开机直接显示目标卡片，点击哪张卡片就投影哪台虚拟机；不再经过原来的大型 Python 客户端，也不需要 pip / venv。旧版 `deploy_kiosk.sh` 与 `core/` 保留给已有部署，不影响新版本。
+Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows 版 `SdmuDesk` 同样的可视化选择页：开机直接显示目标卡片，点击哪张卡片就投影哪台虚拟机。全部为原生二进制与 Shell 脚本，**不需要 Python、pip 或 venv**。
 
 ### 一键安装：Release 单文件安装器（推荐）
 
@@ -102,8 +101,6 @@ sudo bash linux/deploy_sdmudesk.sh
 - 在 **Debian 12 (bookworm) chroot** 中复核：部署脚本的完整 apt 包列表 `apt-get -s install` 全部可解析（rc=0）；gcc 12.2 + GTK3/curl/json-glib 编译成功（60 KB，未 strip）；`--check-targets` 两个目标 PASS
 - **安装器实测**：在 Debian 12 (bookworm) 与 Debian 13 (trixie) 的 minbase chroot 中分别完整运行 `SdmuDesk-Linux-Setup.run`（`SDMU_INSTALL_NO_REBOOT=1`，交互输入 `1`）→ 安装器 rc=0，依赖安装/程序/INI/自启文件/sudoers 全部写入，`ldd` 无缺失库，`--check-api` 两个目标均 `[OK]`；重复运行时已有 INI 保持不变；退出后临时 payload 目录已清理。chroot 没有 systemd，因此第 5 步“开机自启”在 chroot 中显示 WARN（systemctl 无法执行），真实 Debian 系统上会执行 systemd enable 并自动重启（实机重启仍需现场验收）
 
-> 旧版 `linux/deploy_kiosk.sh`（lightdm / startx 两种模式 + Python `vdiclient.py`）仍保留在仓库中；本文档上面描述的是新的默认 Linux 版本。
-
 ## Windows 7 瘦客户机 — SdmuDesk
 
 **单个安装包（拷这一个文件到目标电脑即可）**：`windows\SdmuDesk-Setup.exe`（193.5 MB，内嵌 SdmuDesk.exe、targets\明志楼.ini、VirtViewer 客户端、.NET Framework 4.8 离线安装器）
@@ -135,17 +132,10 @@ sudo bash linux/deploy_sdmudesk.sh
 
 | 位置 | 要求 |
 |---|---|
-| PVE | Token 权限 `VM.Audit` `VM.Console` `VM.PowerMgmt`，创建时取消「特权分离」 |
-| VM | 显示器 `SPICE (qxl)`；选项勾选 QEMU Guest Agent；VM 内装 `qemu-guest-agent spice-vdagent` |
-| VM | 勾选 Agent 后需**关机再启动**（不是 reboot），否则 `/dev/virtio-ports/org.qemu.guest_agent.0` 不出现 |
-| PVE | USB 直通：VM 硬件 → 添加 → USB 设备 → 勾 usb3 |
-
-## 旧版 Python 客户端的一键关机（仅 `deploy_kiosk.sh`）
-
-- 客户机桌面 `点我关机.sh`（自动推送）或 `shutdown.desktop`
-- 瘦客户机看门狗每 3 秒经 PVE guest agent 轮询标记，命中后弹出中英双语读秒窗（10 秒），**ESC 取消**，超时自动关机瘦客户机
-- `remote-viewer` 退出（会话断开）同样触发读秒；稳定运行 ≥60 秒的会话才会计入，启动期闪退不会误关机
-- 新版原生选择页不使用 guest agent，也不运行该看门狗；断开 viewer 回到选择页，不自动关机
+| PVE | API Token 需要 `VM.Audit`、`VM.Console` 权限（创建时取消「特权分离」，或单独授权） |
+| VM | 显示器选择 `SPICE (qxl)`，连接前 VM 需处于运行状态 |
+| 网络 | 瘦客户机可达 PVE 的 `8006`（API）与 SPICE 代理 `3128`；代理为主机名时写进 INI 的 `[SpiceProxyRedirect]` |
+| 可选 | USB 重定向默认关闭；确需 U 盘重定向时在 INI 的 `[AdditionalParameters]` 打开并确认客户机支持 |
 
 ## 许可 / License
 

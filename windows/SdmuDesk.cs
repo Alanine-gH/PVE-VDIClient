@@ -24,7 +24,7 @@ namespace SdmuDesk
         public string Host;
         public string User;
         public string Pass;
-        // SPICE (PVE) mode: Kind=="spice", PveIni = vdiclient-style ini name, Vmid = target VM
+        // SPICE (PVE) mode: Kind=="spice", PveIni = target ini path, Vmid = target VM
         public string Kind = "rdp";
         public string PveIni = "";
         public int Vmid = 0;
@@ -385,7 +385,7 @@ namespace SdmuDesk
                 }
                 else if (section == "[AdditionalParameters]")
                 {
-                    // 额外 .vv 参数（与 Linux vdiclient 同格式）: true/false -> 1/0
+                    // 额外 .vv 参数（与 Linux SdmuDesk 同格式）: true/false -> 1/0
                     string lv = v.ToLower();
                     if (lv == "true" || lv == "yes" || lv == "on") v = "1";
                     else if (lv == "false" || lv == "no" || lv == "off") v = "0";
@@ -464,7 +464,7 @@ namespace SdmuDesk
                 Dictionary<string, object> data = (Dictionary<string, object>)sp["data"];
 
                 // .vv 键值: 先放 PVE spiceproxy 返回的键, 再合并 targets ini [AdditionalParameters]
-                // (disable-effects / color-depth / enable-usbredir 等, 与 Linux vdiclient 同格式)
+                // (disable-effects / color-depth / enable-usbredir 等, 与 Linux SdmuDesk 同格式)
                 Dictionary<string, string> vvKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (KeyValuePair<string, object> kv in data)
                 {
