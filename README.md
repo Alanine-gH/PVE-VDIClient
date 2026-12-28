@@ -8,7 +8,7 @@
 | 目录 | 内容 | 适用 |
 |---|---|---|
 | `core/` | `vdiclient.py`（旧版 Python 客户端）、`poweroff_watchdog.py`、`requirements.txt`、`vdiclient.ini.template`、图标 | 旧版 Linux 部署仍在使用，保留不动 |
-| `linux/` | **`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（一键部署）、`targets/*.ini`（每台 VM 一个配置）**；`deploy_kiosk.sh` / `selfcheck.sh` 为旧版 Python 部署 | Debian 12 / 13 瘦客户机 |
+| `linux/` | **`SdmuDesk-Linux-Setup.run`（Release 单文件安装器）、`installer/`（安装器源码）、`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（源码部署）、`targets/*.ini`（每台 VM 一个配置）**；`deploy_kiosk.sh` / `selfcheck.sh` 为旧版 Python 部署 | Debian 12 / 13 瘦客户机 |
 | `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`targets\*.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
 | `templates/` | 各校区 PVE 配置模板（`mingzhi.ini` 等，**含 API Token 明文**） | 配置 |
 | `docs/` | 本地维护文档（不入库） | 参考 |
@@ -17,24 +17,59 @@
 
 Linux 版已整体重写为 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows 版 `SdmuDesk` 同样的可视化选择页：开机直接显示目标卡片，点击哪张卡片就投影哪台虚拟机；不再经过原来的大型 Python 客户端，也不需要 pip / venv。旧版 `deploy_kiosk.sh` 与 `core/` 保留给已有部署，不影响新版本。
 
+### 一键安装：Release 单文件安装器（推荐）
+
+Release **`linux-v1.0.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 38 KB，SHA256 `02e33cc2d12ee91cf00c2cf7cdc3a73aac2de7a34d176eea27ca6b293a63bc41`）是一个自解压可执行安装器，自带预编译程序、2 份 INI 和交互式安装页。目标机**只需要先装 git**，其余环境全部由安装器用 apt 自动安装：
+
+```bash
+sudo apt update && sudo apt install -y git
+git clone --depth 1 --branch linux-v1.0.0 https://github.com/Alanine-gH/PVE-VDIClient.git
+cd PVE-VDIClient
+sudo ./linux/SdmuDesk-Linux-Setup.run
+```
+
+- GitHub 连接不稳定时用 Gitee 镜像：`git clone --depth 1 --branch linux-v1.0.0 https://gitee.com/AlanineKong/pve-vdiclient.git`
+- 也可直接从 GitHub Release 下载同一个文件后运行：`chmod +x SdmuDesk-Linux-Setup.run && sudo ./SdmuDesk-Linux-Setup.run`
+- 不是 root 时，安装器会自动用 `sudo` 重新运行（需要系统已有 sudo；否则请以 root 执行）
+
+安装器先显示**交互式终端页面**（与 Windows 安装向导对应）：
+
+```
+  SdmuDesk Linux 安装程序 / Installer  v1.0.0
+  系统/System  : Debian GNU/Linux 12 (bookworm) (x86_64)
+  运行用户/User: syzx  (uid=1000, /home/...)
+  自带目标/Targets: 2 个 INI / bundled INI files
+  [1] 开始安装 / Install now
+  [2] 更换运行用户 / Change kiosk user
+  [3] 查看自带 INI 目标 / View bundled targets
+  [4] 退出 / Quit
+```
+
+选择 `1` 后自动执行以下步骤，**不再询问或生成 INI**：
+
+| 步骤 | 内容 |
+|---|---|
+| 依赖 | apt 安装 `virt-viewer`、`xserver-xorg`、`xinit`、`openbox`、`xterm`、`dbus-x11`、文泉驿字体、`locales`、`sudo`、`libcurl4-openssl-dev`、`libjson-glib-dev`（保证 Debian 12/13 运行时库齐全） |
+| 程序 | 安装预编译的 `/opt/sdmudesk/sdmudesk`（48 KB，Debian 12 构建，无 gcc / 无 Python 运行时），创建 `/usr/local/bin/sdmudesk` |
+| INI | 把安装器自带的 `targets/*.ini` 安装到 `/opt/sdmudesk/targets/`，属主为运行用户、权限 600；**已存在的 INI 不覆盖** |
+| 自启 | `getty@tty1` 自登录 → `startx` → `openbox` → 全屏选择页；停用 lightdm/gdm3/sddm，不经过显示管理器 |
+| 权限 | USB 重定向 udev 规则；`sudoers` 仅放行 `/sbin/poweroff`、`systemctl poweroff` |
+| 自检 | 动态库、targets、字体/locale、自启文件；`sdmudesk --check-api` 验证每个目标的 PVE 登录、VMID 定位和 SPICE 代理可达 |
+| 重启 | 完成页显示 **10 秒倒计时并自动重启**（`R` 立即重启、`C` 取消）；重启后直接进入可视化选择页 |
+
+安装日志：`/var/log/sdmudesk-install.log`。安装器的“更换运行用户”只改 kiosk 运行用户，不改任何 INI。
+
+### 从源码部署（开发 / 无 Release 时）
+
 ```bash
 sudo bash linux/deploy_sdmudesk.sh
 ```
 
-部署脚本只交互询问一次「运行选择页的普通用户名」（默认当前 sudo 用户），其余全自动：
-
-| 步骤 | 内容 |
-|---|---|
-| 依赖 | apt 安装 `build-essential`、`libgtk-3-dev`、`libcurl4-openssl-dev`、`libjson-glib-dev`、`virt-viewer`、`xserver-xorg`、`xinit`、`openbox`、文泉驿字体等 |
-| 编译 | 在目标机现场 `gcc -O2` 编译，安装到 `/opt/sdmudesk/sdmudesk`，命令 `/usr/local/bin/sdmudesk`（66 KB 左右，无 Python 运行时） |
-| 开机 | `getty@tty1` 自登录 → `startx` → `openbox` → 全屏选择页；不经过 lightdm |
-| 配置 | `targets/*.ini` 安装到 `/opt/sdmudesk/targets/`，属主为该普通用户、权限 600；已存在的 ini 不覆盖 |
-| 权限 | USB 重定向 udev 规则；`sudoers` 仅放行 `/sbin/poweroff` 与 `systemctl poweroff` |
-| 自检 | 编译产物、动态库、targets 解析、字体/locale、自启文件；并运行 `sdmudesk --check-api` 验证每个目标的 PVE 登录、VMID 定位和 SPICE 代理可达 |
+该脚本在目标机现场 `gcc -O2` 编译并安装到相同位置，交互询问一次运行用户；适合改源码后部署。Release 安装器不依赖它，也不需要目标机有编译器。
 
 ### 目标配置：`targets/*.ini`
 
-**文件名（去掉 `.ini`）就是卡片上显示的名字**，每个 ini 是一台可连接的虚拟机，也是完整配置。仓库自带示例（`linux/targets/`，部署时仅在新装时复制到 `/opt/sdmudesk/targets/`）：
+**文件名（去掉 `.ini`）就是卡片上显示的名字**，每个 ini 是一台可连接的虚拟机，也是完整配置。仓库自带示例（`linux/targets/`，安装器/源码部署仅在新装时复制到 `/opt/sdmudesk/targets/`）：
 
 | 文件 | 卡片 | 目标 |
 |---|---|---|
@@ -65,6 +100,7 @@ sudo bash linux/deploy_sdmudesk.sh
 - 运行中新增第三个 ini → 按 F5 → 卡片从 2 张变为 3 张
 - 部署脚本 `bash -n` 通过；生成的 `.bash_profile` / `.xinitrc` 通过 `dash -n`
 - 在 **Debian 12 (bookworm) chroot** 中复核：部署脚本的完整 apt 包列表 `apt-get -s install` 全部可解析（rc=0）；gcc 12.2 + GTK3/curl/json-glib 编译成功（60 KB，未 strip）；`--check-targets` 两个目标 PASS
+- **安装器实测**：在 Debian 12 (bookworm) 与 Debian 13 (trixie) 的 minbase chroot 中分别完整运行 `SdmuDesk-Linux-Setup.run`（`SDMU_INSTALL_NO_REBOOT=1`，交互输入 `1`）→ 安装器 rc=0，依赖安装/程序/INI/自启文件/sudoers 全部写入，`ldd` 无缺失库，`--check-api` 两个目标均 `[OK]`；重复运行时已有 INI 保持不变；退出后临时 payload 目录已清理。chroot 没有 systemd，因此第 5 步“开机自启”在 chroot 中显示 WARN（systemctl 无法执行），真实 Debian 系统上会执行 systemd enable 并自动重启（实机重启仍需现场验收）
 
 > 旧版 `linux/deploy_kiosk.sh`（lightdm / startx 两种模式 + Python `vdiclient.py`）仍保留在仓库中；本文档上面描述的是新的默认 Linux 版本。
 
