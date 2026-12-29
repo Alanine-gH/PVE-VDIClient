@@ -16,9 +16,9 @@
 
 Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows 版 `SdmuDesk` 同样的可视化选择页：开机直接显示目标卡片，点击哪张卡片就投影哪台虚拟机。全部为原生二进制与 Shell 脚本，**不需要 Python、pip 或 venv**。
 
-> 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（12 页，含安装器、选择页、连接虚拟机的实际截图与 v1.1.0 防范/恢复附录；可编辑源文件为同目录 `.docx`）。
+> 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（14 页，含安装器、选择页、连接虚拟机的实际截图、v1.1.0 防范/恢复附录与 v1.2.0 startx 桌面双击启动附录；可编辑源文件为同目录 `.docx`）。
 >
-> 实际安装与回滚录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（1600×1000：上方 1600×900 原始画面 + 下方独立字幕带，不遮挡终端；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行 v1.2.0 安装器的 9 个步骤，展示 startx 桌面图标并双击进入选择页、连接 VM 103，最后用 `sdmudesk-restore` 回滚到安装前状态）。
+> 实际安装与回滚录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（149.9 秒，1600×1000：上方 1600×900 原始画面 + 下方独立字幕带，不遮挡终端；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行 v1.2.0 安装器的 9 个步骤，展示 startx 桌面图标并双击进入选择页、连接 VM 103，最后用 `sdmudesk-restore` 回滚到安装前状态）。
 
 ### 一键安装：Release 单文件安装器（推荐）
 
@@ -143,7 +143,7 @@ sudo bash linux/deploy_sdmudesk.sh
 - 在 **Debian 12 (bookworm) chroot** 中复核：部署脚本的完整 apt 包列表 `apt-get -s install` 全部可解析（rc=0）；gcc 12.2 + GTK3/curl/json-glib 编译成功（60 KB，未 strip）；`--check-targets` 两个目标 PASS
 - **安装器 v1.2.0 实测（Debian 12 bookworm + Debian 13 trixie minbase chroot）**：分别完整运行 `SdmuDesk-Linux-Setup.run`（`SDMU_INSTALL_NO_REBOOT=1`，交互输入 `1`）→ 安装器 rc=0，9 步中的 8 步 OK、第 6 步“开机自启”因 chroot 无 systemd 显示 WARN；依赖（含 `idesk`）、程序、图标与启动包装、INI、快照、恢复程序、自启文件、桌面文件（`.xinitrc` / `.ideskrc` / `.idesktop/SdmuDesk.lnk` / `Desktop/SdmuDesk.desktop`）、sudoers 全部写入；`--check-api` 两个目标均 `[OK]`。随后执行 `sdmudesk-restore -y` → 返回 0，新增软件包（含 `idesk`）全部清除、回滚后的 `dpkg` 包名+版本列表与安装前基线 **diff=0**，`/opt`、恢复程序、快照、udev 规则、sudoers、locale 与桌面启动相关文件均清理干净。
 - **真实 Debian 13 WSL（v1.2.0）**：`~/.xinitrc` 启动 openbox + idesk 桌面，显示 SdmuDesk 图标；`xdotool` 在图标位置双击后主程序成功启动并进入选择页（无需 Execute 二次确认）；`sudo sdmudesk-restore -y` 回滚成功，卸载 99 个新装包，包集合与安装前 450 个包完全一致，桌面图标/`.ideskrc`/`.idesktop`/`.desktop`/图标/启动包装均移除。
-- **图文部署指南**：`docs/SdmuDesk-Linux-Setup-Guide.pdf` 共 12 页（1,306,610 字节），前 9 页含 7 步流程图、安装器首页/进度页、选择页、VM 103 桌面、断开状态的实际截图，新增第 10–12 页 v1.1.0 防范机制、恢复程序与实际界面附录；已用 Poppler 渲染检查封面与新增页面。
+- **图文部署指南**：`docs/SdmuDesk-Linux-Setup-Guide.pdf` 共 14 页（1,516,787 字节，SHA256 `021fec565aafbc9e06b3aac3dd7dbd372efee54c40ab6f30b6793442c5937d77`），第 1–9 页原流程与截图，第 10–12 页 v1.1.0 防范/恢复附录，第 13–14 页 v1.2.0 startx 桌面图标与双击启动附录（含实际截图）；已用 Poppler 渲染检查封面、步骤表与新增页面。
 
 ## Windows 7 瘦客户机 — SdmuDesk
 
