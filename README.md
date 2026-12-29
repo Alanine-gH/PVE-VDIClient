@@ -10,13 +10,15 @@
 | `linux/` | `SdmuDesk-Linux-Setup.run`（Release 单文件安装器）、`installer/`（安装器源码）、`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（源码部署）、`targets/*.ini`（每台 VM 一个配置） | Debian 12 / 13 瘦客户机 |
 | `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`targets\*.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
 | `templates/` | 可选站点模板 `mingyuan.ini`（明远楼 PVE，**含 API Token 明文**，不随安装器安装） | 配置 |
-| `docs/` | 本地维护文档（不入库）：`修改说明.md`、`agents_index.md`、**`SdmuDesk-Linux-Setup-Guide.pdf`（9 页图文部署指南）** 与 `.docx` 源文件 | 参考 |
+| `docs/` | 本地维护文档（不入库）：`修改说明.md`、`agents_index.md`、**`SdmuDesk-Linux-Setup-Guide.pdf`（9 页图文部署指南）**、`.docx` 源文件、**`SdmuDesk-Debian13-WSL-Demo.mp4`（96 秒录屏演示）** | 参考 |
 
 ## Linux 瘦客户机（Debian 12 / 13）— SdmuDesk 原生选择页
 
 Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows 版 `SdmuDesk` 同样的可视化选择页：开机直接显示目标卡片，点击哪张卡片就投影哪台虚拟机。全部为原生二进制与 Shell 脚本，**不需要 Python、pip 或 venv**。
 
 > 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（9 页，含安装器、选择页、连接虚拟机的实际截图；可编辑源文件为同目录 `.docx`）。
+>
+> 实际安装录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（96 秒，1600×900，带中文字幕；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行安装器并连接 VM 103）。
 
 ### 一键安装：Release 单文件安装器（推荐）
 
