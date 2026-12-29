@@ -6,12 +6,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
 BIN="${1:-${ROOT}/linux/build/sdmudesk}"
-VERSION="${2:-1.0.0}"
+VERSION="${2:-1.1.0}"
 OUT="${ROOT}/linux/SdmuDesk-Linux-Setup.run"
 
 [ -f "${BIN}" ] || { echo "binary not found: ${BIN}" >&2; exit 1; }
 [ -f "${HERE}/setup.sh" ] || { echo "setup.sh not found" >&2; exit 1; }
 [ -f "${HERE}/launcher.sh" ] || { echo "launcher.sh not found" >&2; exit 1; }
+[ -f "${HERE}/restore.sh" ] || { echo "restore.sh not found" >&2; exit 1; }
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "${TMP}"' EXIT
 mkdir -p "${TMP}/payload/targets"
@@ -20,6 +21,8 @@ chmod 755 "${TMP}/payload/sdmudesk"
 cp "${ROOT}/linux/targets/"*.ini "${TMP}/payload/targets/"
 cp "${HERE}/setup.sh" "${TMP}/payload/setup.sh"
 chmod 644 "${TMP}/payload/setup.sh"
+cp "${HERE}/restore.sh" "${TMP}/payload/sdmudesk-restore"
+chmod 755 "${TMP}/payload/sdmudesk-restore"
 printf '%s\n' "${VERSION}" > "${TMP}/payload/VERSION"
 tar -C "${TMP}/payload" -czf "${TMP}/payload.tar.gz" .
 {
@@ -29,4 +32,5 @@ tar -C "${TMP}/payload" -czf "${TMP}/payload.tar.gz" .
 } > "${OUT}"
 chmod 755 "${OUT}"
 echo "built ${OUT} (${VERSION}) $(stat -c%s "${OUT}") bytes"
-sha256sum "${OUT}"
+(cd "${ROOT}/linux" && sha256sum "SdmuDesk-Linux-Setup.run" > "SdmuDesk-Linux-Setup.run.sha256")
+cat "${OUT}.sha256"

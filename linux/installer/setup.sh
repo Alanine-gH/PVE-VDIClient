@@ -13,6 +13,8 @@ VERSION="$(cat "${PAYLOAD}/VERSION" 2>/dev/null || echo "unknown")"
 APP_DIR="/opt/sdmudesk"
 TARGETS_DIR="${APP_DIR}/targets"
 LOG_FILE="/var/log/sdmudesk-install.log"
+RESTORE_BIN="/usr/local/bin/sdmudesk-restore"
+BACKUP_DIR="/var/lib/sdmudesk-preinstall"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "SdmuDesk Setup 需要 root 权限 / root privileges required." >&2
@@ -26,11 +28,25 @@ if [ ! -x "${PAYLOAD}/sdmudesk" ]; then
     echo "安装包损坏：缺少程序 / corrupt installer: sdmudesk binary missing" >&2
     exit 1
 fi
+if [ ! -f "${PAYLOAD}/sdmudesk-restore" ]; then
+    echo "安装包损坏：缺少恢复程序 / corrupt installer: restore helper missing" >&2
+    exit 1
+fi
 
 if [ -t 1 ]; then
     C_RST=$'\033[0m'; C_B=$'\033[1m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_R=$'\033[31m'; C_C=$'\033[36m'
 else
     C_RST=""; C_B=""; C_G=""; C_Y=""; C_R=""; C_C=""
+fi
+
+# Prevent two installer instances from changing the system at the same time.
+LOCK_FILE="/var/lock/sdmudesk-install.lock"
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"${LOCK_FILE}" 2>/dev/null || true
+    if ! flock -n 9; then
+        echo "另一个 SdmuDesk 安装器正在运行 / another installer is running" >&2
+        exit 1
+    fi
 fi
 
 clear_screen() { if [ -t 1 ]; then printf '\033[2J\033[H'; fi; }
@@ -104,6 +120,21 @@ ask_user() {
     return 0
 }
 
+menu_restore() {
+    clear_screen
+    draw_header
+    if [ -x "${RESTORE_BIN}" ] && [ -f "${BACKUP_DIR}/backup.ok" ]; then
+        printf '\n  将运行恢复程序 / running restore helper: %s\n\n' "${RESTORE_BIN}"
+        "${RESTORE_BIN}" || { printf '\n按回车返回 / Press Enter to return: '; IFS= read -r _ || true; }
+        exit 0
+    else
+        printf '\n  没有可用的安装前快照，无法恢复 / no pre-install snapshot found.\n'
+        printf '  尚未安装或已经恢复过 / not installed yet, or already restored.\n'
+        printf '\n按回车返回 / Press Enter to return: '
+        IFS= read -r _ || true
+    fi
+}
+
 while :; do
     refresh_user_vars
     clear_screen
@@ -114,13 +145,15 @@ while :; do
     printf '  自带目标/Targets: %s 个 INI / bundled INI files\n' "${BUNDLED_COUNT}"
     printf '  安装位置/Path: %s\n' "${APP_DIR}"
     printf '  日志/Log     : %s\n' "${LOG_FILE}"
+    printf '  安全/Safety  : 安装前自动快照，可随时回滚到安装前 / snapshot + rollback available\n'
     printf '\n  ------------------------------------------------------------\n'
     printf '  [1] 开始安装 / Install now\n'
     printf '  [2] 更换运行用户 / Change kiosk user\n'
     printf '  [3] 查看自带 INI 目标 / View bundled targets\n'
     printf '  [4] 退出 / Quit\n'
+    printf '  [5] 恢复安装前状态 / Restore pre-install state\n'
     printf '  ------------------------------------------------------------\n\n'
-    printf '选择/Select [1-4, default 1]: '
+    printf '选择/Select [1-5, default 1]: '
     choice=""
     IFS= read -r choice || exit 0
     choice="${choice:-1}"
@@ -129,6 +162,7 @@ while :; do
         2) ask_user ;;
         3) view_targets ;;
         4|q|Q) exit 0 ;;
+        5) menu_restore ;;
         *) ;;
     esac
 done
@@ -138,16 +172,17 @@ done
 : > "${LOG_FILE}"
 log_line() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "${LOG_FILE}"; }
 
-STEP_TOTAL=8
+STEP_TOTAL=9
 declare -a STEP_TITLES STEP_STATES
-STEP_TITLES[1]="系统检查 / System check"
-STEP_TITLES[2]="安装系统依赖 / Install system packages"
-STEP_TITLES[3]="配置中文环境 / Configure locale and fonts"
-STEP_TITLES[4]="安装程序与 INI / Install SdmuDesk and targets"
-STEP_TITLES[5]="配置开机自启 / Configure boot autostart"
-STEP_TITLES[6]="配置设备权限 / Configure udev and poweroff"
-STEP_TITLES[7]="运行自检 / Run self-check"
-STEP_TITLES[8]="完成收尾 / Finalize"
+STEP_TITLES[1]="系统检查与安全预检 / System and safety checks"
+STEP_TITLES[2]="创建安装前快照 / Create pre-install snapshot"
+STEP_TITLES[3]="安装系统依赖 / Install system packages"
+STEP_TITLES[4]="配置中文环境 / Configure locale and fonts"
+STEP_TITLES[5]="安装程序与 INI / Install SdmuDesk and targets"
+STEP_TITLES[6]="配置开机自启 / Configure boot autostart"
+STEP_TITLES[7]="配置设备权限 / Configure udev and poweroff"
+STEP_TITLES[8]="运行自检 / Run self-check"
+STEP_TITLES[9]="完成收尾 / Finalize"
 for i in $(seq 1 "${STEP_TOTAL}"); do STEP_STATES[$i]=0; done
 SPIN_CHAR="|"
 
@@ -175,6 +210,7 @@ install_failed() {
     printf '  最近日志 / Recent log:\n'
     tail -n 25 "${LOG_FILE}" 2>/dev/null | sed 's/^/    /' || true
     printf '\n  修复后重新运行安装程序 / fix the issue and re-run the installer\n'
+    printf '  恢复到安装前状态 / roll back: sudo %s\n' "${RESTORE_BIN##*/}"
     exit 1
 }
 
@@ -209,14 +245,93 @@ run_step() {
 }
 
 step_system() {
-    echo "checking system, user and payload"
+    echo "checking system, user, architecture, disk and payload"
     command -v apt-get >/dev/null 2>&1 || { echo "apt-get missing"; return 1; }
+    command -v dpkg-query >/dev/null 2>&1 || { echo "dpkg-query missing"; return 1; }
+    command -v apt-mark >/dev/null 2>&1 || { echo "apt-mark missing"; return 1; }
     [ -r /etc/debian_version ] || { echo "not a Debian system"; return 1; }
+    [ "$(uname -m)" = "x86_64" ] || { echo "unsupported architecture: $(uname -m) (need x86_64)"; return 1; }
     id "${KIOSK_USER}" >/dev/null 2>&1 || { echo "kiosk user missing"; return 1; }
     [ -d "${KIOSK_HOME}" ] || { echo "kiosk home missing"; return 1; }
     [ -x "${PAYLOAD}/sdmudesk" ] || { echo "payload binary missing"; return 1; }
+    [ -f "${PAYLOAD}/sdmudesk-restore" ] || { echo "payload restore helper missing"; return 1; }
     [ "$(find "${PAYLOAD}/targets" -maxdepth 1 -name '*.ini' -type f | wc -l)" -gt 0 ] || { echo "payload targets missing"; return 1; }
+    local free_mb
+    free_mb="$(df -Pm / | awk 'NR==2 {print $4}')"
+    if [ "${free_mb:-0}" -lt 800 ]; then
+        echo "not enough free space on /: ${free_mb:-0} MB (need at least 800 MB)"
+        return 1
+    fi
+    [ -w /var/lib ] || { echo "/var/lib is not writable"; return 1; }
+    [ -w /opt ] || { echo "/opt is not writable"; return 1; }
+    if [ -e "${BACKUP_DIR}" ] && [ ! -f "${BACKUP_DIR}/backup.ok" ]; then
+        echo "incomplete pre-install snapshot exists at ${BACKUP_DIR}; refusing to touch it"
+        return 1
+    fi
     echo "system check OK: ${OS_PRETTY} / user ${KIOSK_USER}"
+    echo "free space: ${free_mb} MB / architecture: $(uname -m)"
+    return 0
+}
+
+step_snapshot() {
+    echo "creating pre-install snapshot at ${BACKUP_DIR}"
+    if [ -e "${BACKUP_DIR}" ]; then
+        if [ -f "${BACKUP_DIR}/backup.ok" ]; then
+            echo "existing pre-install snapshot preserved: ${BACKUP_DIR}"
+            # Refresh the recovery helper without touching the original snapshot.
+            install -m 755 "${PAYLOAD}/sdmudesk-restore" "${RESTORE_BIN}" || return 1
+            return 0
+        fi
+        echo "incomplete snapshot directory exists; refusing to continue: ${BACKUP_DIR}"
+        return 1
+    fi
+    local tmp="${BACKUP_DIR}.new.$$"
+    rm -rf -- "${tmp}"
+    mkdir -p "${tmp}/files" || return 1
+    : > "${tmp}/manifest"
+    local p
+    local -a managed=(
+        "/opt/sdmudesk"
+        "/usr/local/bin/sdmudesk"
+        "/usr/local/bin/sdmudesk-restore"
+        "/etc/udev/rules.d/99-sdmudesk-usb.rules"
+        "/etc/sudoers.d/sdmudesk-poweroff"
+        "/etc/systemd/system/getty@tty1.service.d"
+        "/etc/systemd/system/getty@tty1.service.d/autologin.conf"
+        "/etc/locale.gen"
+        "/etc/default/locale"
+        "/etc/X11/Xsession.d/95vdiclient-autostart"
+        "/etc/lightdm/lightdm.conf.d/50-autologin.conf"
+        "${KIOSK_HOME}/.bash_profile"
+        "${KIOSK_HOME}/.xinitrc"
+        "${KIOSK_HOME}/.config/autostart/vdiclient-kiosk.desktop"
+    )
+    for p in "${managed[@]}"; do
+        if [ -e "${p}" ] || [ -L "${p}" ]; then
+            mkdir -p "${tmp}/files$(dirname "${p}")" || { rm -rf -- "${tmp}"; return 1; }
+            cp -a -- "${p}" "${tmp}/files${p}" || { rm -rf -- "${tmp}"; return 1; }
+            printf 'PRESENT\t%s\n' "${p}" >> "${tmp}/manifest"
+            echo "backed up: ${p}"
+        else
+            printf 'ABSENT\t%s\n' "${p}" >> "${tmp}/manifest"
+            echo "absent: ${p}"
+        fi
+    done
+    # Package state before any apt-get install of this installer.
+    dpkg-query -W -f='${Package}\t${Version}\t${Status}\n' 2>/dev/null \
+        | awk -F'\t' '$3=="install ok installed"' | sort > "${tmp}/packages.before" || { rm -rf -- "${tmp}"; return 1; }
+    apt-mark showmanual 2>/dev/null | sort -u > "${tmp}/manual.before" || true
+    # Record systemd symlinks (default target, display managers and getty@tty1).
+    find /etc/systemd/system -xdev -type l -printf '%p\t%l\n' 2>/dev/null | sort > "${tmp}/systemd-links.before" || true
+    (systemctl get-default 2>/dev/null || readlink -f /etc/systemd/system/default.target 2>/dev/null || true) > "${tmp}/default-target.before"
+    printf 'VERSION=%s\nCREATED_AT=%s\nKIOSK_USER=%s\nKIOSK_HOME=%s\n' \
+        "${VERSION}" "$(date '+%F %T')" "${KIOSK_USER}" "${KIOSK_HOME}" > "${tmp}/meta"
+    chmod 700 "${tmp}"
+    chown -R root:root "${tmp}" 2>/dev/null || true
+    printf 'ok\n' > "${tmp}/backup.ok"
+    mv -- "${tmp}" "${BACKUP_DIR}" || { rm -rf -- "${tmp}"; return 1; }
+    install -m 755 "${PAYLOAD}/sdmudesk-restore" "${RESTORE_BIN}" || return 1
+    echo "snapshot complete and recovery helper installed: ${RESTORE_BIN}"
     return 0
 }
 
@@ -226,7 +341,7 @@ step_apt() {
     echo "apt-get install runtime dependencies"
     # libcurl4-openssl-dev / libjson-glib-dev pull the correct runtime sonames on
     # both Debian 12 and 13 (t64 transition); virt-viewer pulls GTK3 runtime.
-    apt-get install -y -qq \
+    apt-get install -y -qq --no-upgrade \
         virt-viewer xserver-xorg xinit x11-xserver-utils xauth openbox xterm dbus-x11 \
         fonts-wqy-zenhei fonts-wqy-microhei locales sudo udev \
         libcurl4-openssl-dev libjson-glib-dev || return 1
@@ -292,6 +407,7 @@ step_install_app() {
 step_autostart() {
     echo "configuring boot autostart"
     local warn=0
+    local f
     if [ -d /run/systemd/system ]; then
         systemctl disable lightdm gdm3 sddm 2>/dev/null || true
         systemctl set-default multi-user.target 2>/dev/null || warn=1
@@ -312,12 +428,6 @@ step_autostart() {
 ExecStart=
 ExecStart=-${agetty} --autologin ${KIOSK_USER} --noclear %I \$TERM
 EOF
-
-    local ts; ts="$(date +%s)"
-    local f
-    for f in "${KIOSK_HOME}/.bash_profile" "${KIOSK_HOME}/.xinitrc"; do
-        if [ -f "${f}" ]; then cp -a "${f}" "${f}.bak.${ts}" 2>/dev/null || true; fi
-    done
 
     cat > "${KIOSK_HOME}/.bash_profile" <<'PROFILE' || return 1
 # SdmuDesk Linux kiosk (generated by SdmuDesk-Linux-Setup.run)
@@ -424,6 +534,8 @@ step_selfcheck() {
     [ -f /etc/systemd/system/getty@tty1.service.d/autologin.conf ] || { echo "autologin drop-in missing"; return 1; }
     grep -q '/opt/sdmudesk/sdmudesk' "${KIOSK_HOME}/.xinitrc" || { echo "xinitrc missing launcher"; return 1; }
     visudo -cf /etc/sudoers.d/sdmudesk-poweroff >/dev/null 2>&1 || { echo "sudoers invalid"; return 1; }
+    [ -x "${RESTORE_BIN}" ] || { echo "restore helper missing"; return 1; }
+    [ -f "${BACKUP_DIR}/backup.ok" ] || { echo "pre-install snapshot missing"; return 1; }
     if fc-list 2>/dev/null | grep -qiE 'wqy|wenquanyi' \
         || [ -f /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc ] \
         || [ -f /usr/share/fonts/truetype/wqy/wqy-microhei.ttc ]; then
@@ -447,20 +559,23 @@ step_selfcheck() {
 }
 
 step_finalize() {
+    [ -x "${RESTORE_BIN}" ] || { echo "restore helper missing"; return 1; }
+    [ -f "${BACKUP_DIR}/backup.ok" ] || { echo "pre-install snapshot missing"; return 1; }
     rm -f /tmp/sdmudesk-exit "${KIOSK_HOME}/.sdmudesk-fail" 2>/dev/null || true
     sync
-    echo "finalize OK"
+    echo "finalize OK; rollback ready: ${RESTORE_BIN}"
     return 0
 }
 
 run_step 1 step_system
-run_step 2 step_apt
-run_step 3 step_locale
-run_step 4 step_install_app
-run_step 5 step_autostart
-run_step 6 step_permissions
-run_step 7 step_selfcheck
-run_step 8 step_finalize
+run_step 2 step_snapshot
+run_step 3 step_apt
+run_step 4 step_locale
+run_step 5 step_install_app
+run_step 6 step_autostart
+run_step 7 step_permissions
+run_step 8 step_selfcheck
+run_step 9 step_finalize
 
 COUNT_INI="$(find "${TARGETS_DIR}" -maxdepth 1 -name '*.ini' -type f | wc -l)"
 show_final() {
@@ -473,6 +588,7 @@ show_final() {
     printf '  自启/Autostart  : tty1 自动登录 -> startx -> openbox -> SdmuDesk\n'
     printf '  维护/Maintain   : 直接编辑 %s/*.ini；选择页按 F5 重载\n' "${TARGETS_DIR}"
     printf '  日志/Logs       : ~/sdmudesk.log  ~/sdmudesk-xinit.log  %s\n' "${LOG_FILE}"
+    printf '  恢复/Restore    : sudo sdmudesk-restore  （回滚到安装前的 Debian）\n'
     if [ "${secs}" -gt 0 ]; then
         printf '\n  系统将在 %s 秒后自动重启，进入可视化选择页 / Rebooting in %s s into the selection page\n' "${secs}" "${secs}"
         printf '  按 R 立即重启 / press R to reboot now；按 C 取消重启 / press C to cancel reboot\n'
