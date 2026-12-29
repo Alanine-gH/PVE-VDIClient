@@ -10,15 +10,15 @@
 | `linux/` | `SdmuDesk-Linux-Setup.run`（Release 单文件安装器）、`installer/`（安装器源码）、`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（源码部署）、`targets/*.ini`（每台 VM 一个配置） | Debian 12 / 13 瘦客户机 |
 | `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`targets\*.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
 | `templates/` | 可选站点模板 `mingyuan.ini`（明远楼 PVE，**含 API Token 明文**，不随安装器安装） | 配置 |
-| `docs/` | 本地维护文档（不入库）：`修改说明.md`、`agents_index.md`、**`SdmuDesk-Linux-Setup-Guide.pdf`（9 页图文部署指南）**、`.docx` 源文件、**`SdmuDesk-Debian13-WSL-Demo.mp4`（v1.1.0 安装与回滚录屏演示）** | 参考 |
+| `docs/` | 本地维护文档（不入库）：`修改说明.md`、`agents_index.md`、**`SdmuDesk-Linux-Setup-Guide.pdf`（12 页图文部署指南）**、`.docx` 源文件、**`SdmuDesk-Debian13-WSL-Demo.mp4`（129 秒 v1.1.0 安装与回滚录屏演示）** | 参考 |
 
 ## Linux 瘦客户机（Debian 12 / 13）— SdmuDesk 原生选择页
 
 Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows 版 `SdmuDesk` 同样的可视化选择页：开机直接显示目标卡片，点击哪张卡片就投影哪台虚拟机。全部为原生二进制与 Shell 脚本，**不需要 Python、pip 或 venv**。
 
-> 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（9 页，含安装器、选择页、连接虚拟机的实际截图；可编辑源文件为同目录 `.docx`）。
+> 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（12 页，含安装器、选择页、连接虚拟机的实际截图与 v1.1.0 防范/恢复附录；可编辑源文件为同目录 `.docx`）。
 >
-> 实际安装与回滚录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（1600×1000：上方 1600×900 原始画面 + 下方独立字幕带，不遮挡终端；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行 v1.1.0 安装器的 9 个步骤、连接 VM 103，最后用 `sdmudesk-restore` 回滚到安装前状态）。
+> 实际安装与回滚录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（129 秒，1600×1000：上方 1600×900 原始画面 + 下方独立字幕带，不遮挡终端；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行 v1.1.0 安装器的 9 个步骤、连接 VM 103，最后用 `sdmudesk-restore` 回滚到安装前状态）。
 
 ### 一键安装：Release 单文件安装器（推荐）
 
@@ -131,7 +131,7 @@ sudo bash linux/deploy_sdmudesk.sh
 - 部署脚本 `bash -n` 通过；生成的 `.bash_profile` / `.xinitrc` 通过 `dash -n`
 - 在 **Debian 12 (bookworm) chroot** 中复核：部署脚本的完整 apt 包列表 `apt-get -s install` 全部可解析（rc=0）；gcc 12.2 + GTK3/curl/json-glib 编译成功（60 KB，未 strip）；`--check-targets` 两个目标 PASS
 - **安装器 v1.1.0 实测（Debian 12 bookworm + Debian 13 trixie minbase chroot）**：分别完整运行 `SdmuDesk-Linux-Setup.run`（`SDMU_INSTALL_NO_REBOOT=1`，交互输入 `1`）→ 安装器 rc=0，9 步中的 8 步 OK、第 6 步“开机自启”因 chroot 无 systemd 显示 WARN；依赖、程序、INI、快照、恢复程序、自启文件、sudoers 全部写入；`--check-api` 两个目标均 `[OK]`。随后执行 `sdmudesk-restore -y` → 返回 0，新增软件包全部清除、回滚后的 `dpkg` 包名+版本列表与安装前基线 **diff=0**，`/opt`、恢复程序、快照、udev 规则、sudoers 与 locale 改动均清理干净。真实 Debian WSL 的 v1.1.0 安装、连接与恢复演示见上方 MP4。
-- **图文部署指南**：`docs/SdmuDesk-Linux-Setup-Guide.pdf` 共 9 页，含 7 步流程图、安装器首页/进度页、选择页、VM 103 桌面、断开状态的实际截图；已用 Poppler 逐页渲染检查，无空白页、无文字溢出。
+- **图文部署指南**：`docs/SdmuDesk-Linux-Setup-Guide.pdf` 共 12 页（1,306,610 字节），前 9 页含 7 步流程图、安装器首页/进度页、选择页、VM 103 桌面、断开状态的实际截图，新增第 10–12 页 v1.1.0 防范机制、恢复程序与实际界面附录；已用 Poppler 渲染检查封面与新增页面。
 
 ## Windows 7 瘦客户机 — SdmuDesk
 
