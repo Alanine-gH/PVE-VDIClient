@@ -22,7 +22,7 @@ Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows �
 
 ### 一键安装：Release 单文件安装器（推荐）
 
-Release **`linux-v1.1.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 43 KB，SHA256 `a0b14a50fd49e4df109f803bc843e5a443b4658ddb8e2f502ec1d0449b9ee59a`）是一个自解压可执行安装器，自带预编译程序、2 份 INI、交互式安装页和 **`sdmudesk-restore` 回滚程序**。目标机**只需要先装 git**，其余环境全部由安装器用 apt 自动安装：
+Release **`linux-v1.1.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 44 KB，SHA256 `e619e719981f45eaaa734a48f20eaae17b958e1a857819b80df87051ce55ea92`）是一个自解压可执行安装器，自带预编译程序、2 份 INI、交互式安装页和 **`sdmudesk-restore` 回滚程序**。目标机**只需要先装 git**，其余环境全部由安装器用 apt 自动安装：
 
 ```bash
 sudo apt update && sudo apt install -y git
@@ -54,8 +54,8 @@ sudo ./linux/SdmuDesk-Linux-Setup.run
 | 步骤 | 内容 |
 |---|---|
 | 1. 系统检查与安全预检 | 检查 Debian、x86_64、`apt-get`/`dpkg-query`/`apt-mark`、运行用户与 HOME、payload 二进制/恢复程序/INI 完整性、`/` 可用空间 ≥ 800 MB、`/var/lib` 与 `/opt` 可写；已有不完整快照目录时拒绝继续；`flock` 安装互斥锁防止两个安装器同时运行 |
-| 2. 创建安装前快照 | 原子生成 `/var/lib/sdmudesk-preinstall/`：`backup.ok`、`manifest`（受管路径的 PRESENT/ABSENT）、`files/` 原文件与目录（含 symlink）、`packages.before`（dpkg 全量包名+版本）、`manual.before`（apt 手动安装标记）、`systemd-links.before`（default target、display-manager、getty override 链接）、`meta`；安装 `sdmudesk-restore` 到 `/usr/local/bin`。若已有完整快照则**保留首次备份**，只刷新恢复程序 |
-| 3. 安装系统依赖 | apt 安装 `virt-viewer`、`xserver-xorg`、`xinit`、`openbox`、`xterm`、`dbus-x11`、文泉驿字体、`locales`、`sudo`、`libcurl4-openssl-dev`、`libjson-glib-dev`（使用 `--no-upgrade`，不改已装包版本） |
+| 2. 创建安装前快照 | 原子生成 `/var/lib/sdmudesk-preinstall/`：`backup.ok`、`manifest`（受管路径的 PRESENT/ABSENT）、`files/` 原文件与目录（含 symlink）、`packages.before`（dpkg 全量包名+版本）、`apt-hold.list`、`manual.before`（apt 手动安装标记）、`systemd-links.before`（default target、display-manager、getty override 链接）、`meta`；写入 `/etc/apt/preferences.d/99-sdmudesk-hold`，把全部已装包**固定为安装前版本**（Pin-Priority 1001）；安装 `sdmudesk-restore` 到 `/usr/local/bin`。若已有完整快照则**保留首次备份**，只刷新恢复程序与版本固定文件 |
+| 3. 安装系统依赖 | apt 安装 `virt-viewer`、`xserver-xorg`、`xinit`、`openbox`、`xterm`、`dbus-x11`、文泉驿字体、`locales`、`sudo`、`libcurl4-openssl-dev`、`libjson-glib-dev`（`--no-upgrade` + 已装包版本 pin）。安装后再次对比 `packages.before`：任一**原有包版本变化或缺失即报错中止**，避免依赖解析顺带升级基础包而无法回滚旧版本 |
 | 4. 配置中文环境 | locale 与字体缓存 |
 | 5. 安装程序与 INI | 安装预编译的 `/opt/sdmudesk/sdmudesk`（48 KB，Debian 12 构建，无 gcc / 无 Python 运行时），创建 `/usr/local/bin/sdmudesk`；把 `targets/*.ini` 安装到 `/opt/sdmudesk/targets/`（属主为运行用户、权限 600；**已存在的 INI 不覆盖**） |
 | 6. 配置开机自启 | `getty@tty1` 自登录 → `startx` → `openbox` → 全屏选择页；停用 lightdm/gdm3/sddm，不经过显示管理器 |
@@ -83,7 +83,7 @@ sudo ./linux/SdmuDesk-Linux-Setup.run
   5. 重载 udev 规则、刷新 locale、清理临时文件；
   6. 全部成功后移除恢复程序自身、快照目录与安装/恢复日志，提示 `sudo reboot`。**若软件包阶段失败则保留快照与恢复程序并返回非 0**，修复后可直接重跑恢复程序，不会丢弃回滚能力。
 
-- **受管路径**：`/opt/sdmudesk`、`/usr/local/bin/sdmudesk`、`/usr/local/bin/sdmudesk-restore`、`/etc/udev/rules.d/99-sdmudesk-usb.rules`、`/etc/sudoers.d/sdmudesk-poweroff`、`/etc/systemd/system/getty@tty1.service.d` 及其 `autologin.conf`、`/etc/locale.gen`、`/etc/default/locale`、`/etc/X11/Xsession.d/95vdiclient-autostart`、`/etc/lightdm/lightdm.conf.d/50-autologin.conf`、运行用户 HOME 下的 `.bash_profile`、`.xinitrc`、`.config/autostart/vdiclient-kiosk.desktop`。
+- **受管路径**：`/opt/sdmudesk`、`/usr/local/bin/sdmudesk`、`/usr/local/bin/sdmudesk-restore`、`/etc/udev/rules.d/99-sdmudesk-usb.rules`、`/etc/apt/preferences.d/99-sdmudesk-hold`、`/etc/sudoers.d/sdmudesk-poweroff`、`/etc/systemd/system/getty@tty1.service.d` 及其 `autologin.conf`、`/etc/locale.gen`、`/etc/default/locale`、`/etc/X11/Xsession.d/95vdiclient-autostart`、`/etc/lightdm/lightdm.conf.d/50-autologin.conf`、运行用户 HOME 下的 `.bash_profile`、`.xinitrc`、`.config/autostart/vdiclient-kiosk.desktop`。
 - **重复安装不会覆盖首次备份**：若 `/var/lib/sdmudesk-preinstall/backup.ok` 已存在，安装器保留首次安装前快照，只刷新恢复程序；若发现目录存在但没有 `backup.ok`（中断的不完整快照），安全预检会拒绝继续。
 - **失败提示**：安装任一步骤失败时，安装器在错误页提示 `sudo sdmudesk-restore`，并保留日志；已完成的安装前快照可用于回滚。
 - **验证结果**：在 Debian 12 (bookworm) 与 Debian 13 (trixie) chroot 中分别完成 v1.1.0 安装 → `sdmudesk-restore -y` 回滚：两次安装与恢复均返回 0；`virt-viewer`、`xserver-xorg`、`openbox`、`xterm` 与全部安装器新增包均被清除；回滚后的 `dpkg` 包名+版本列表与安装前基线 **diff 为 0**；程序、恢复程序、快照、udev 规则、sudoers 与 locale 改动均不存在。

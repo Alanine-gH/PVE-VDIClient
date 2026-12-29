@@ -15,6 +15,7 @@ TARGETS_DIR="${APP_DIR}/targets"
 LOG_FILE="/var/log/sdmudesk-install.log"
 RESTORE_BIN="/usr/local/bin/sdmudesk-restore"
 BACKUP_DIR="/var/lib/sdmudesk-preinstall"
+APT_HOLD_FILE="/etc/apt/preferences.d/99-sdmudesk-hold"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "SdmuDesk Setup 需要 root 权限 / root privileges required." >&2
@@ -280,6 +281,9 @@ step_snapshot() {
             echo "existing pre-install snapshot preserved: ${BACKUP_DIR}"
             # Refresh the recovery helper without touching the original snapshot.
             install -m 755 "${PAYLOAD}/sdmudesk-restore" "${RESTORE_BIN}" || return 1
+            if [ ! -f "${APT_HOLD_FILE}" ] && [ -f "${BACKUP_DIR}/apt-hold.list" ]; then
+                install -m 644 "${BACKUP_DIR}/apt-hold.list" "${APT_HOLD_FILE}" || return 1
+            fi
             return 0
         fi
         echo "incomplete snapshot directory exists; refusing to continue: ${BACKUP_DIR}"
@@ -295,6 +299,7 @@ step_snapshot() {
         "/usr/local/bin/sdmudesk"
         "/usr/local/bin/sdmudesk-restore"
         "/etc/udev/rules.d/99-sdmudesk-usb.rules"
+        "/etc/apt/preferences.d/99-sdmudesk-hold"
         "/etc/sudoers.d/sdmudesk-poweroff"
         "/etc/systemd/system/getty@tty1.service.d"
         "/etc/systemd/system/getty@tty1.service.d/autologin.conf"
@@ -320,6 +325,10 @@ step_snapshot() {
     # Package state before any apt-get install of this installer.
     dpkg-query -W -f='${Package}\t${Version}\t${Status}\n' 2>/dev/null \
         | awk -F'\t' '$3=="install ok installed"' | sort > "${tmp}/packages.before" || { rm -rf -- "${tmp}"; return 1; }
+    # Pin pre-existing packages to their current versions so dependency resolution
+    # cannot silently upgrade base packages whose old versions are no longer in the mirror.
+    awk -F'\t' '$3=="install ok installed" {printf "Package: %s\nPin: version %s\nPin-Priority: 1001\n\n", $1, $2}' \
+        "${tmp}/packages.before" > "${tmp}/apt-hold.list" || { rm -rf -- "${tmp}"; return 1; }
     apt-mark showmanual 2>/dev/null | sort -u > "${tmp}/manual.before" || true
     # Record systemd symlinks (default target, display managers and getty@tty1).
     find /etc/systemd/system -xdev -type l -printf '%p\t%l\n' 2>/dev/null | sort > "${tmp}/systemd-links.before" || true
@@ -331,6 +340,7 @@ step_snapshot() {
     printf 'ok\n' > "${tmp}/backup.ok"
     mv -- "${tmp}" "${BACKUP_DIR}" || { rm -rf -- "${tmp}"; return 1; }
     install -m 755 "${PAYLOAD}/sdmudesk-restore" "${RESTORE_BIN}" || return 1
+    install -m 644 "${BACKUP_DIR}/apt-hold.list" "${APT_HOLD_FILE}" || return 1
     echo "snapshot complete and recovery helper installed: ${RESTORE_BIN}"
     return 0
 }
@@ -345,6 +355,17 @@ step_apt() {
         virt-viewer xserver-xorg xinit x11-xserver-utils xauth openbox xterm dbus-x11 \
         fonts-wqy-zenhei fonts-wqy-microhei locales sudo udev \
         libcurl4-openssl-dev libjson-glib-dev || return 1
+    local cur_pkgs
+    cur_pkgs="$(mktemp /tmp/sdmudesk-aptcheck.XXXXXX)"
+    dpkg-query -W -f='${Package}\t${Version}\t${Status}\n' 2>/dev/null \
+        | awk -F'\t' '$3=="install ok installed"' | sort > "${cur_pkgs}"
+    if ! awk -F'\t' 'NR==FNR{before[$1]=$2;next} ($1 in before){if(before[$1]!=$2){print "changed: "$1" "before[$1]" -> "$2;bad=1} seen[$1]=1} END{for(p in before)if(!(p in seen)){print "missing: "p;bad=1};exit bad}' \
+            "${BACKUP_DIR}/packages.before" "${cur_pkgs}"; then
+        rm -f "${cur_pkgs}"
+        echo "ERROR: a pre-existing package changed during installation"
+        return 1
+    fi
+    rm -f "${cur_pkgs}"
     echo "packages installed"
     return 0
 }
