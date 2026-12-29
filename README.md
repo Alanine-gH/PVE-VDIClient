@@ -10,7 +10,7 @@
 | `linux/` | `SdmuDesk-Linux-Setup.run`（Release 单文件安装器）、`installer/`（安装器源码）、`sdmudesk.c`（原生 C + GTK3 选择页）、`deploy_sdmudesk.sh`（源码部署）、`targets/*.ini`（每台 VM 一个配置） | Debian 12 / 13 瘦客户机 |
 | `windows/` | `SdmuDesk-x86.exe` / `SdmuDesk-x64.exe`、`SdmuDesk.cs`、`targets\*.ini`、`install.bat`、`build.bat`、`VirtViewer v11.0-256/`（随包 SPICE 客户端） | Windows 7 瘦客户机 |
 | `templates/` | 可选站点模板 `mingyuan.ini`（明远楼 PVE，**含 API Token 明文**，不随安装器安装） | 配置 |
-| `docs/` | 本地维护文档（不入库）：`修改说明.md`、`agents_index.md`、**`SdmuDesk-Linux-Setup-Guide.pdf`（12 页图文部署指南）**、`.docx` 源文件、**`SdmuDesk-Debian13-WSL-Demo.mp4`（129 秒 v1.1.0 安装与回滚录屏演示）** | 参考 |
+| `docs/` | 本地维护文档（不入库）：`修改说明.md`、`agents_index.md`、**`SdmuDesk-Linux-Setup-Guide.pdf`（图文部署指南）**、`.docx` 源文件、**`SdmuDesk-Debian13-WSL-Demo.mp4`（v1.2.0 桌面双击启动、安装与回滚录屏）** | 参考 |
 
 ## Linux 瘦客户机（Debian 12 / 13）— SdmuDesk 原生选择页
 
@@ -18,27 +18,27 @@ Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows �
 
 > 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（12 页，含安装器、选择页、连接虚拟机的实际截图与 v1.1.0 防范/恢复附录；可编辑源文件为同目录 `.docx`）。
 >
-> 实际安装与回滚录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（129 秒，1600×1000：上方 1600×900 原始画面 + 下方独立字幕带，不遮挡终端；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行 v1.1.0 安装器的 9 个步骤、连接 VM 103，最后用 `sdmudesk-restore` 回滚到安装前状态）。
+> 实际安装与回滚录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（1600×1000：上方 1600×900 原始画面 + 下方独立字幕带，不遮挡终端；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行 v1.2.0 安装器的 9 个步骤，展示 startx 桌面图标并双击进入选择页、连接 VM 103，最后用 `sdmudesk-restore` 回滚到安装前状态）。
 
 ### 一键安装：Release 单文件安装器（推荐）
 
-Release **`linux-v1.1.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 44 KB，SHA256 `f50c79417f98363380887dcd4eaad8618eda4f4ac3d0bf5353f8e8493d35feba`）是一个自解压可执行安装器，自带预编译程序、2 份 INI、交互式安装页和 **`sdmudesk-restore` 回滚程序**。目标机**只需要先装 git**，其余环境全部由安装器用 apt 自动安装：
+Release **`linux-v1.2.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 51 KB，SHA256 `10fbad7395941a7dfffdbc533f8c221afca07916442a205c052ad88e13b7a10c`）是一个自解压可执行安装器，自带预编译程序、2 份 INI、桌面图标/启动器与交互式安装页、**`sdmudesk-restore` 回滚程序**。目标机**只需要先装 git**，其余环境全部由安装器用 apt 自动安装：
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone --depth 1 --branch linux-v1.1.0 https://gitee.com/AlanineKong/pve-vdiclient.git
+git clone --depth 1 --branch linux-v1.2.0 https://gitee.com/AlanineKong/pve-vdiclient.git
 cd pve-vdiclient
 sudo ./linux/SdmuDesk-Linux-Setup.run
 ```
 
-- GitHub 备选：`git clone --depth 1 --branch linux-v1.1.0 https://github.com/Alanine-gH/PVE-VDIClient.git`（目录为 `PVE-VDIClient`）
+- GitHub 备选：`git clone --depth 1 --branch linux-v1.2.0 https://github.com/Alanine-gH/PVE-VDIClient.git`（目录为 `PVE-VDIClient`）
 - 也可直接从 GitHub Release 下载同一个文件后运行：`chmod +x SdmuDesk-Linux-Setup.run && sudo ./SdmuDesk-Linux-Setup.run`
 - 不是 root 时，安装器会自动用 `sudo` 重新运行（需要系统已有 sudo；否则请以 root 执行）
 
 安装器先显示**交互式终端页面**（与 Windows 安装向导对应）：
 
 ```
-  SdmuDesk Linux 安装程序 / Installer  v1.1.0
+  SdmuDesk Linux 安装程序 / Installer  v1.2.0
   系统/System  : Debian GNU/Linux 12 (bookworm) (x86_64)
   运行用户/User: syzx  (uid=1000, /home/...)
   自带目标/Targets: 2 个 INI / bundled INI files
@@ -55,15 +55,26 @@ sudo ./linux/SdmuDesk-Linux-Setup.run
 |---|---|
 | 1. 系统检查与安全预检 | 检查 Debian、x86_64、`apt-get`/`dpkg-query`/`apt-mark`、运行用户与 HOME、payload 二进制/恢复程序/INI 完整性、`/` 可用空间 ≥ 800 MB、`/var/lib` 与 `/opt` 可写；已有不完整快照目录时拒绝继续；`flock` 安装互斥锁防止两个安装器同时运行 |
 | 2. 创建安装前快照 | 原子生成 `/var/lib/sdmudesk-preinstall/`：`backup.ok`、`manifest`（受管路径的 PRESENT/ABSENT）、`files/` 原文件与目录（含 symlink）、`packages.before`（dpkg 全量包名+版本）、`apt-hold.list`、`manual.before`（apt 手动安装标记）、`systemd-links.before`（default target、display-manager、getty override 链接）、`meta`；写入 `/etc/apt/preferences.d/99-sdmudesk-hold`，把全部已装包**固定为安装前版本**（Pin-Priority 1001）；安装 `sdmudesk-restore` 到 `/usr/local/bin`。若已有完整快照则**保留首次备份**，只刷新恢复程序与版本固定文件 |
-| 3. 安装系统依赖 | apt 安装 `virt-viewer`、`xserver-xorg`、`xinit`、`x11-xserver-utils`、`xauth`、`openbox`、`xterm`、`dbus-x11`、文泉驿字体、`locales`、`sudo`、`udev` 以及运行时库（Debian 12：`libcurl4`；Debian 13：`libcurl4t64`；两者均用 `libjson-glib-1.0-0`）。使用 `--no-upgrade`、已装包版本 pin 与 `-t <Debian codename>` 稳定版套件，避免安全源或 `-dev` 工具链依赖把基础包顺带升级。安装后再次对比 `packages.before`：任一**原有包版本变化或缺失即报错中止** |
+| 3. 安装系统依赖 | apt 安装 `virt-viewer`、`xserver-xorg`、`xinit`、`x11-xserver-utils`、`xauth`、`openbox`、`xterm`、`dbus-x11`、`idesk`、文泉驿字体、`locales`、`sudo`、`udev` 以及运行时库（Debian 12：`libcurl4`；Debian 13：`libcurl4t64`；两者均用 `libjson-glib-1.0-0`）。使用 `--no-upgrade`、已装包版本 pin 与 `-t <Debian codename>` 稳定版套件，避免安全源或 `-dev` 工具链依赖把基础包顺带升级。安装后再次对比 `packages.before`：任一**原有包版本变化或缺失即报错中止** |
 | 4. 配置中文环境 | locale 与字体缓存 |
 | 5. 安装程序与 INI | 安装预编译的 `/opt/sdmudesk/sdmudesk`（48 KB，Debian 12 构建，无 gcc / 无 Python 运行时），创建 `/usr/local/bin/sdmudesk`；把 `targets/*.ini` 安装到 `/opt/sdmudesk/targets/`（属主为运行用户、权限 600；**已存在的 INI 不覆盖**） |
-| 6. 配置开机自启 | `getty@tty1` 自登录 → `startx` → `openbox` → 全屏选择页；停用 lightdm/gdm3/sddm，不经过显示管理器 |
+| 6. 配置开机自启 | `getty@tty1` 自登录 → `startx` → `openbox` + `idesk` 桌面；生成可双击的 SdmuDesk 桌面图标（`~/Desktop/SdmuDesk.desktop`、`~/.ideskrc`、`~/.idesktop/SdmuDesk.lnk`、`/opt/sdmudesk/sdmudesk.png`、`/opt/sdmudesk/sdmudesk-launch`）；停用 lightdm/gdm3/sddm，不经过显示管理器 |
 | 7. 配置设备权限 | USB 重定向 udev 规则；`sudoers` 仅放行 `/sbin/poweroff`、`systemctl poweroff` |
 | 8. 运行自检 | 动态库、targets、字体/locale、自启文件、程序版本与 `--check-api`；确认恢复程序和 `backup.ok` 存在 |
-| 9. 完成收尾 | 写入并同步日志；完成页显示 10 秒倒计时自动重启（`R` 立即重启、`C` 取消），并显示恢复命令 `sudo sdmudesk-restore` |
+| 9. 完成收尾 | 写入并同步日志；完成页显示桌面启动文件路径、10 秒倒计时自动重启（`R` 立即重启、`C` 取消），并显示恢复命令 `sudo sdmudesk-restore` |
 
 安装日志：`/var/log/sdmudesk-install.log`。安装器的“更换运行用户”只改 kiosk 运行用户，不改任何 INI。
+
+### startx 桌面与双击启动（v1.2.0 新增）
+
+- `startx` 的 `.xinitrc` 启动 `openbox` 与 `idesk` 桌面图标管理器，**进入桌面后不再自动启动全屏选择页**；桌面左上角生成 **SdmuDesk** 图标，**双击图标即进入全屏选择页**。
+- 启动图标文件：
+  - `~/Desktop/SdmuDesk.desktop`：标准 freedesktop 桌面项（可执行，`Exec=/opt/sdmudesk/sdmudesk-launch`，`Icon=/opt/sdmudesk/sdmudesk.png`）
+  - `~/.ideskrc`、`~/.idesktop/SdmuDesk.lnk`：`idesk` 的桌面与图标配置（左键双击执行）
+  - `/opt/sdmudesk/sdmudesk-launch`：启动包装脚本，清理 `WAYLAND_DISPLAY`、强制 `GDK_BACKEND=x11`、设置 `SDMUDESK_TARGETS` 与日志后 `exec` 主程序
+- 选择页的“退出”按钮现在关闭选择页并回到 startx 桌面（`openbox` / `idesk` 保持运行），之后可再次双击桌面图标进入程序；不再回到文本终端。要结束整个图形会话可在终端执行 `pkill openbox` 或重启。
+- 回归测试：Debian 13 WSL 上 `startx` 等价的 `.xinitrc` 会话中桌面图标正常显示；`xdotool` 在图标位置双击后主程序进程启动并显示选择页。
+- `.ideskrc`、`.idesktop/SdmuDesk.lnk`、桌面文件均纳入安装前快照；`sdmudesk-restore` 回滚时一并移除并还原 `idesk` 之前的状态。
 
 ### 防范机制与一键恢复（v1.1.0 新增）
 
@@ -83,7 +94,7 @@ sudo ./linux/SdmuDesk-Linux-Setup.run
   5. 重载 udev 规则、刷新 locale、清理临时文件；
   6. 全部成功后移除恢复程序自身、快照目录与安装/恢复日志，提示 `sudo reboot`。**若软件包阶段失败则保留快照与恢复程序并返回非 0**，修复后可直接重跑恢复程序，不会丢弃回滚能力。
 
-- **受管路径**：`/opt/sdmudesk`、`/usr/local/bin/sdmudesk`、`/usr/local/bin/sdmudesk-restore`、`/etc/udev/rules.d/99-sdmudesk-usb.rules`、`/etc/apt/preferences.d/99-sdmudesk-hold`、`/etc/sudoers.d/sdmudesk-poweroff`、`/etc/systemd/system/getty@tty1.service.d` 及其 `autologin.conf`、`/etc/locale.gen`、`/etc/default/locale`、`/etc/X11/Xsession.d/95vdiclient-autostart`、`/etc/lightdm/lightdm.conf.d/50-autologin.conf`、运行用户 HOME 下的 `.bash_profile`、`.xinitrc`、`.config/autostart/vdiclient-kiosk.desktop`。
+- **受管路径**：`/opt/sdmudesk`、`/usr/local/bin/sdmudesk`、`/usr/local/bin/sdmudesk-restore`、`/etc/udev/rules.d/99-sdmudesk-usb.rules`、`/etc/apt/preferences.d/99-sdmudesk-hold`、`/etc/sudoers.d/sdmudesk-poweroff`、`/etc/systemd/system/getty@tty1.service.d` 及其 `autologin.conf`、`/etc/locale.gen`、`/etc/default/locale`、`/etc/X11/Xsession.d/95vdiclient-autostart`、`/etc/lightdm/lightdm.conf.d/50-autologin.conf`、运行用户 HOME 下的 `.bash_profile`、`.xinitrc`、`.config/autostart/vdiclient-kiosk.desktop`、`.ideskrc`、`.idesktop/SdmuDesk.lnk`、`Desktop/SdmuDesk.desktop`。
 - **重复安装不会覆盖首次备份**：若 `/var/lib/sdmudesk-preinstall/backup.ok` 已存在，安装器保留首次安装前快照，只刷新恢复程序；若发现目录存在但没有 `backup.ok`（中断的不完整快照），安全预检会拒绝继续。
 - **失败提示**：安装任一步骤失败时，安装器在错误页提示 `sudo sdmudesk-restore`，并保留日志；已完成的安装前快照可用于回滚。
 - **验证结果**：在 Debian 12 (bookworm) 与 Debian 13 (trixie) chroot 中分别完成 v1.1.0 安装 → `sdmudesk-restore -y` 回滚：两次安装与恢复均返回 0；`virt-viewer`、`xserver-xorg`、`openbox`、`xterm` 与全部安装器新增包均被清除；回滚后的 `dpkg` 包名+版本列表与安装前基线 **diff 为 0**；程序、恢复程序、快照、udev 规则、sudoers 与 locale 改动均不存在。
@@ -120,7 +131,7 @@ sudo bash linux/deploy_sdmudesk.sh
 | 断开 | `viewer_kiosk = False` 时鼠标移到屏幕顶部出现工具栏，点 **Disconnect**；退出后自动回到选择页并提示「已断开：…（再次点击即可重连）」 |
 | F5 | 重新扫描 `targets/*.ini` |
 | 关闭电脑 | 确认后 `sudo -n /sbin/poweroff` 关闭瘦客户机 |
-| 退出 | 确认后停在文本终端；重新进入：`sudo reboot` 或 `rm -f /tmp/sdmudesk-exit && startx` |
+| 退出 | 确认后关闭选择页并回到 startx 桌面；再次双击桌面 SdmuDesk 图标即可重新进入（不再返回文本终端） |
 | 日志 | `~/sdmudesk.log`、`~/sdmudesk-xinit.log` |
 
 已做的验证（2026-12-27，WSL Ubuntu + Xvfb 1920×1080，真实 PVE 172.30.1.13）：
@@ -130,7 +141,8 @@ sudo bash linux/deploy_sdmudesk.sh
 - 运行中新增第三个 ini → 按 F5 → 卡片从 2 张变为 3 张
 - 部署脚本 `bash -n` 通过；生成的 `.bash_profile` / `.xinitrc` 通过 `dash -n`
 - 在 **Debian 12 (bookworm) chroot** 中复核：部署脚本的完整 apt 包列表 `apt-get -s install` 全部可解析（rc=0）；gcc 12.2 + GTK3/curl/json-glib 编译成功（60 KB，未 strip）；`--check-targets` 两个目标 PASS
-- **安装器 v1.1.0 实测（Debian 12 bookworm + Debian 13 trixie minbase chroot）**：分别完整运行 `SdmuDesk-Linux-Setup.run`（`SDMU_INSTALL_NO_REBOOT=1`，交互输入 `1`）→ 安装器 rc=0，9 步中的 8 步 OK、第 6 步“开机自启”因 chroot 无 systemd 显示 WARN；依赖、程序、INI、快照、恢复程序、自启文件、sudoers 全部写入；`--check-api` 两个目标均 `[OK]`。随后执行 `sdmudesk-restore -y` → 返回 0，新增软件包全部清除、回滚后的 `dpkg` 包名+版本列表与安装前基线 **diff=0**，`/opt`、恢复程序、快照、udev 规则、sudoers 与 locale 改动均清理干净。真实 Debian WSL 的 v1.1.0 安装、连接与恢复演示见上方 MP4。
+- **安装器 v1.2.0 实测（Debian 12 bookworm + Debian 13 trixie minbase chroot）**：分别完整运行 `SdmuDesk-Linux-Setup.run`（`SDMU_INSTALL_NO_REBOOT=1`，交互输入 `1`）→ 安装器 rc=0，9 步中的 8 步 OK、第 6 步“开机自启”因 chroot 无 systemd 显示 WARN；依赖（含 `idesk`）、程序、图标与启动包装、INI、快照、恢复程序、自启文件、桌面文件（`.xinitrc` / `.ideskrc` / `.idesktop/SdmuDesk.lnk` / `Desktop/SdmuDesk.desktop`）、sudoers 全部写入；`--check-api` 两个目标均 `[OK]`。随后执行 `sdmudesk-restore -y` → 返回 0，新增软件包（含 `idesk`）全部清除、回滚后的 `dpkg` 包名+版本列表与安装前基线 **diff=0**，`/opt`、恢复程序、快照、udev 规则、sudoers、locale 与桌面启动相关文件均清理干净。
+- **真实 Debian 13 WSL（v1.2.0）**：`~/.xinitrc` 启动 openbox + idesk 桌面，显示 SdmuDesk 图标；`xdotool` 在图标位置双击后主程序成功启动并进入选择页（无需 Execute 二次确认）；`sudo sdmudesk-restore -y` 回滚成功，卸载 99 个新装包，包集合与安装前 450 个包完全一致，桌面图标/`.ideskrc`/`.idesktop`/`.desktop`/图标/启动包装均移除。
 - **图文部署指南**：`docs/SdmuDesk-Linux-Setup-Guide.pdf` 共 12 页（1,306,610 字节），前 9 页含 7 步流程图、安装器首页/进度页、选择页、VM 103 桌面、断开状态的实际截图，新增第 10–12 页 v1.1.0 防范机制、恢复程序与实际界面附录；已用 Poppler 渲染检查封面与新增页面。
 
 ## Windows 7 瘦客户机 — SdmuDesk
