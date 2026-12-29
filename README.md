@@ -22,7 +22,7 @@ Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows �
 
 ### 一键安装：Release 单文件安装器（推荐）
 
-Release **`linux-v1.1.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 44 KB，SHA256 `e619e719981f45eaaa734a48f20eaae17b958e1a857819b80df87051ce55ea92`）是一个自解压可执行安装器，自带预编译程序、2 份 INI、交互式安装页和 **`sdmudesk-restore` 回滚程序**。目标机**只需要先装 git**，其余环境全部由安装器用 apt 自动安装：
+Release **`linux-v1.1.0`** 资产 **`SdmuDesk-Linux-Setup.run`**（约 44 KB，SHA256 `f50c79417f98363380887dcd4eaad8618eda4f4ac3d0bf5353f8e8493d35feba`）是一个自解压可执行安装器，自带预编译程序、2 份 INI、交互式安装页和 **`sdmudesk-restore` 回滚程序**。目标机**只需要先装 git**，其余环境全部由安装器用 apt 自动安装：
 
 ```bash
 sudo apt update && sudo apt install -y git
@@ -55,7 +55,7 @@ sudo ./linux/SdmuDesk-Linux-Setup.run
 |---|---|
 | 1. 系统检查与安全预检 | 检查 Debian、x86_64、`apt-get`/`dpkg-query`/`apt-mark`、运行用户与 HOME、payload 二进制/恢复程序/INI 完整性、`/` 可用空间 ≥ 800 MB、`/var/lib` 与 `/opt` 可写；已有不完整快照目录时拒绝继续；`flock` 安装互斥锁防止两个安装器同时运行 |
 | 2. 创建安装前快照 | 原子生成 `/var/lib/sdmudesk-preinstall/`：`backup.ok`、`manifest`（受管路径的 PRESENT/ABSENT）、`files/` 原文件与目录（含 symlink）、`packages.before`（dpkg 全量包名+版本）、`apt-hold.list`、`manual.before`（apt 手动安装标记）、`systemd-links.before`（default target、display-manager、getty override 链接）、`meta`；写入 `/etc/apt/preferences.d/99-sdmudesk-hold`，把全部已装包**固定为安装前版本**（Pin-Priority 1001）；安装 `sdmudesk-restore` 到 `/usr/local/bin`。若已有完整快照则**保留首次备份**，只刷新恢复程序与版本固定文件 |
-| 3. 安装系统依赖 | apt 安装 `virt-viewer`、`xserver-xorg`、`xinit`、`openbox`、`xterm`、`dbus-x11`、文泉驿字体、`locales`、`sudo`、`libcurl4-openssl-dev`、`libjson-glib-dev`（`--no-upgrade` + 已装包版本 pin）。安装后再次对比 `packages.before`：任一**原有包版本变化或缺失即报错中止**，避免依赖解析顺带升级基础包而无法回滚旧版本 |
+| 3. 安装系统依赖 | apt 安装 `virt-viewer`、`xserver-xorg`、`xinit`、`x11-xserver-utils`、`xauth`、`openbox`、`xterm`、`dbus-x11`、文泉驿字体、`locales`、`sudo`、`udev` 以及运行时库（Debian 12：`libcurl4`；Debian 13：`libcurl4t64`；两者均用 `libjson-glib-1.0-0`）。使用 `--no-upgrade`、已装包版本 pin 与 `-t <Debian codename>` 稳定版套件，避免安全源或 `-dev` 工具链依赖把基础包顺带升级。安装后再次对比 `packages.before`：任一**原有包版本变化或缺失即报错中止** |
 | 4. 配置中文环境 | locale 与字体缓存 |
 | 5. 安装程序与 INI | 安装预编译的 `/opt/sdmudesk/sdmudesk`（48 KB，Debian 12 构建，无 gcc / 无 Python 运行时），创建 `/usr/local/bin/sdmudesk`；把 `targets/*.ini` 安装到 `/opt/sdmudesk/targets/`（属主为运行用户、权限 600；**已存在的 INI 不覆盖**） |
 | 6. 配置开机自启 | `getty@tty1` 自登录 → `startx` → `openbox` → 全屏选择页；停用 lightdm/gdm3/sddm，不经过显示管理器 |

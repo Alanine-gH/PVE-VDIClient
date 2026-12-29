@@ -349,12 +349,24 @@ step_apt() {
     echo "apt-get update"
     apt-get update -qq || return 1
     echo "apt-get install runtime dependencies"
-    # libcurl4-openssl-dev / libjson-glib-dev pull the correct runtime sonames on
-    # both Debian 12 and 13 (t64 transition); virt-viewer pulls GTK3 runtime.
-    apt-get install -y -qq --no-upgrade \
+    # Install runtime libraries (not -dev packages, whose toolchain dependencies
+    # force base-package upgrades and break exact rollback). Prefer the release
+    # codename suite so packages from the security pocket do not pull newer
+    # dependencies than the pinned pre-install versions.
+    local codename=""
+    [ -r /etc/os-release ] && codename="$(. /etc/os-release 2>/dev/null; printf '%s' "${VERSION_CODENAME:-}")"
+    local -a apt_target=()
+    [ -n "${codename}" ] && apt_target=(-t "${codename}")
+    local -a runtime_libs=(libjson-glib-1.0-0)
+    if apt-cache show libcurl4t64 >/dev/null 2>&1; then
+        runtime_libs=(libcurl4t64 libjson-glib-1.0-0)
+    else
+        runtime_libs=(libcurl4 libjson-glib-1.0-0)
+    fi
+    apt-get install -y -qq --no-upgrade "${apt_target[@]}" \
         virt-viewer xserver-xorg xinit x11-xserver-utils xauth openbox xterm dbus-x11 \
         fonts-wqy-zenhei fonts-wqy-microhei locales sudo udev \
-        libcurl4-openssl-dev libjson-glib-dev || return 1
+        "${runtime_libs[@]}" || return 1
     local cur_pkgs
     cur_pkgs="$(mktemp /tmp/sdmudesk-aptcheck.XXXXXX)"
     dpkg-query -W -f='${Package}\t${Version}\t${Status}\n' 2>/dev/null \
