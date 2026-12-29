@@ -18,7 +18,7 @@ Linux 版是 **原生 C + GTK3** 程序（`linux/sdmudesk.c`），与 Windows �
 
 > 图文版从按开机键开始：见 [docs/SdmuDesk-Linux-Setup-Guide.pdf](docs/SdmuDesk-Linux-Setup-Guide.pdf)（9 页，含安装器、选择页、连接虚拟机的实际截图；可编辑源文件为同目录 `.docx`）。
 >
-> 实际安装录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（96 秒，1600×900，带中文字幕；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行安装器并连接 VM 103）。
+> 实际安装录屏：见 [docs/SdmuDesk-Debian13-WSL-Demo.mp4](docs/SdmuDesk-Debian13-WSL-Demo.mp4)（96 秒，1600×1000：上方 1600×900 原始画面 + 下方独立字幕带，不遮挡终端；在 WSL 的 Debian 13 中从终端安装 git 开始，真实运行安装器并连接 VM 103）。
 
 ### 一键安装：Release 单文件安装器（推荐）
 
