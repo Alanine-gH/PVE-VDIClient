@@ -4,7 +4,7 @@
 
 ## 安装（只需一次，一个 exe 从零装好）
 
-**`SdmuDesk-Setup.exe`（193.5 MB）** — 自带全部内容，无需联网、无需另装 .NET、无需另装 SPICE 客户端：
+**`SdmuDesk-Setup.exe`（205.1 MB / 215,047,168 字节）** — 自带全部内容，无需联网、无需另装 .NET、无需另装 SPICE 客户端：
 
 1. 双击 `SdmuDesk-Setup.exe` → UAC 允许（管理员）
 2. 检测 .NET Framework 4.5+；没有就静默安装内嵌的 **.NET Framework 4.8 离线安装器**（3–5 分钟）
@@ -16,8 +16,9 @@
 
 安装后入口：`C:\SdmuDesk\SdmuDesk.exe`（重启后自动进入）。
 
-**官方下载**：GitHub Release `windows-v1.0.0` → https://github.com/Alanine-gH/PVE-VDIClient/releases/tag/windows-v1.0.0
-（SHA256 见 Release 页面）
+**官方下载**：GitHub Release `windows-v1.1.0` → https://github.com/Alanine-gH/PVE-VDIClient/releases/tag/windows-v1.1.0
+- SHA256：`718b1f8d90d5f00e98beae63c0791bdd0d6b540e720ef41a14363ca9fe62f81c`
+- v1.1.0 修复：`.vv` 票据改写 `%TEMP%` 并在退出后清理；`viewer_kiosk=True` 补全 `--kiosk-quit on-disconnect`；SPICE 代理改写去尾 `/` 并支持非 IP 回退；重装不覆盖用户 `targets\*.ini`；修复安装完成按钮重复触发及 `build.bat`/`install.bat` 中文注释与复制路径问题。
 
 ## 连接 / 断开
 
