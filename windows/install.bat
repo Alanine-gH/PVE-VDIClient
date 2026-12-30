@@ -1,16 +1,18 @@
 @echo off
-rem SdmuDesk 一键安装 - 以管理员身份运行一次
-rem 做三件事: 拷到 C:\SdmuDesk(含随包 SPICE 客户端) / 解除网络锁定 / 设开机自启
+chcp 65001 >nul
+rem SdmuDesk quick install - run as administrator once.
+rem Copies files to C:\SdmuDesk, unblocks exe, and adds HKCU autostart.
 setlocal EnableExtensions
 cd /d "%~dp0"
 
 echo [1/4] copy SdmuDesk to C:\SdmuDesk ...
 if not exist "C:\SdmuDesk" mkdir "C:\SdmuDesk"
 copy /y "SdmuDesk-x86.exe" "C:\SdmuDesk\SdmuDesk.exe" >nul
-if exist "kiosk.ini" copy /y "kiosk.ini" "C:\SdmuDesk\kiosk.ini" >nul
-if exist "..\templates\mingzhi.ini" (
-    if not exist "C:\SdmuDesk\templates" mkdir "C:\SdmuDesk\templates"
-    copy /y "..\templates\mingzhi.ini" "C:\SdmuDesk\templates\mingzhi.ini" >nul
+if not exist "C:\SdmuDesk\targets" mkdir "C:\SdmuDesk\targets"
+if exist "targets\*.ini" (
+    for %%F in ("targets\*.ini") do (
+        if not exist "C:\SdmuDesk\targets\%%~nxF" copy /y "%%~fF" "C:\SdmuDesk\targets\%%~nxF" >nul
+    )
 )
 
 echo [2/4] copy bundled SPICE client (VirtViewer) ...
@@ -27,7 +29,7 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v SdmuDesk /t REG_
 echo [4/4] done.
 echo.
 echo   Installed : C:\SdmuDesk\SdmuDesk.exe
-echo   Config    : C:\SdmuDesk\kiosk.ini
+echo   Targets   : C:\SdmuDesk\targets\*.ini
 echo   SPICE     : C:\SdmuDesk\VirtViewer v11.0-256\bin\remote-viewer.exe (bundled, no install needed)
 echo   Autostart : HKCU Run\SdmuDesk
 echo.

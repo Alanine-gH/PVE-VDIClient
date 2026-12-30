@@ -139,8 +139,11 @@ menu_restore() {
     draw_header
     if [ -x "${RESTORE_BIN}" ] && [ -f "${BACKUP_DIR}/backup.ok" ]; then
         printf '\n  将运行恢复程序 / running restore helper: %s\n\n' "${RESTORE_BIN}"
-        "${RESTORE_BIN}" || { printf '\n按回车返回 / Press Enter to return: '; IFS= read -r _ || true; }
-        exit 0
+        if "${RESTORE_BIN}"; then
+            exit 0
+        fi
+        printf '\n按回车返回 / Press Enter to return: '
+        IFS= read -r _ || true
     else
         printf '\n  没有可用的安装前快照，无法恢复 / no pre-install snapshot found.\n'
         printf '  尚未安装或已经恢复过 / not installed yet, or already restored.\n'
@@ -269,6 +272,7 @@ step_system() {
     [ -d "${KIOSK_HOME}" ] || { echo "kiosk home missing"; return 1; }
     [ -x "${PAYLOAD}/sdmudesk" ] || { echo "payload binary missing"; return 1; }
     [ -f "${PAYLOAD}/sdmudesk-restore" ] || { echo "payload restore helper missing"; return 1; }
+    [ -f "${PAYLOAD}/sdmudesk.png" ] || { echo "payload desktop icon missing"; return 1; }
     [ "$(find "${PAYLOAD}/targets" -maxdepth 1 -name '*.ini' -type f | wc -l)" -gt 0 ] || { echo "payload targets missing"; return 1; }
     local free_mb
     free_mb="$(df -Pm / | awk 'NR==2 {print $4}')"
@@ -289,27 +293,15 @@ step_system() {
 
 step_snapshot() {
     echo "creating pre-install snapshot at ${BACKUP_DIR}"
-    if [ -e "${BACKUP_DIR}" ]; then
-        if [ -f "${BACKUP_DIR}/backup.ok" ]; then
-            echo "existing pre-install snapshot preserved: ${BACKUP_DIR}"
-            # Refresh the recovery helper without touching the original snapshot.
-            install -m 755 "${PAYLOAD}/sdmudesk-restore" "${RESTORE_BIN}" || return 1
-            if [ ! -f "${APT_HOLD_FILE}" ] && [ -f "${BACKUP_DIR}/apt-hold.list" ]; then
-                install -m 644 "${BACKUP_DIR}/apt-hold.list" "${APT_HOLD_FILE}" || return 1
-            fi
-            return 0
-        fi
-        echo "incomplete snapshot directory exists; refusing to continue: ${BACKUP_DIR}"
-        return 1
-    fi
-    local tmp="${BACKUP_DIR}.new.$$"
-    rm -rf -- "${tmp}"
-    mkdir -p "${tmp}/files" || return 1
-    : > "${tmp}/manifest"
-    local p
     local desktop_dir desktop_file
     desktop_dir="$(resolve_desktop_dir)"
     desktop_file="${desktop_dir}/SdmuDesk.desktop"
+    local idesktop_entry="${KIOSK_HOME}/.idesktop/SdmuDesk.lnk"
+    if [ -f "${BACKUP_DIR}/manifest" ] && awk -F'\t' -v p="${KIOSK_HOME}/.idesktop" '$2==p { found=1 } END { exit !found }' "${BACKUP_DIR}/manifest"; then
+        idesktop_entry="${KIOSK_HOME}/.idesktop"
+    elif [ ! -e "${KIOSK_HOME}/.idesktop" ] && [ ! -L "${KIOSK_HOME}/.idesktop" ]; then
+        idesktop_entry="${KIOSK_HOME}/.idesktop"
+    fi
     local -a managed=(
         "/opt/sdmudesk"
         "/usr/local/bin/sdmudesk"
@@ -327,9 +319,45 @@ step_snapshot() {
         "${KIOSK_HOME}/.xinitrc"
         "${KIOSK_HOME}/.config/autostart/vdiclient-kiosk.desktop"
         "${KIOSK_HOME}/.ideskrc"
-        "${KIOSK_HOME}/.idesktop/SdmuDesk.lnk"
+        "${idesktop_entry}"
         "${desktop_file}"
     )
+    if [ -e "${BACKUP_DIR}" ]; then
+        if [ -f "${BACKUP_DIR}/backup.ok" ]; then
+            echo "existing pre-install snapshot preserved: ${BACKUP_DIR}"
+            # A newer installer may manage additional paths (e.g. the v1.2 desktop
+            # launcher when upgrading from v1.1). Add their state to the original
+            # manifest so rollback still cleans them up without discarding the
+            # first pre-install snapshot.
+            local p
+            for p in "${managed[@]}"; do
+                if ! awk -F'\t' -v p="$p" '$2==p { found=1 } END { exit !found }' "${BACKUP_DIR}/manifest"; then
+                    if [ -e "${p}" ] || [ -L "${p}" ]; then
+                        mkdir -p "${BACKUP_DIR}/files$(dirname "${p}")" || return 1
+                        cp -a -- "${p}" "${BACKUP_DIR}/files${p}" || return 1
+                        printf 'PRESENT\t%s\n' "${p}" >> "${BACKUP_DIR}/manifest"
+                        echo "snapshot extended: backed up ${p}"
+                    else
+                        printf 'ABSENT\t%s\n' "${p}" >> "${BACKUP_DIR}/manifest"
+                        echo "snapshot extended: absent ${p}"
+                    fi
+                fi
+            done
+            # Refresh the recovery helper without touching the original snapshot.
+            install -m 755 "${PAYLOAD}/sdmudesk-restore" "${RESTORE_BIN}" || return 1
+            if [ ! -f "${APT_HOLD_FILE}" ] && [ -f "${BACKUP_DIR}/apt-hold.list" ]; then
+                install -m 644 "${BACKUP_DIR}/apt-hold.list" "${APT_HOLD_FILE}" || return 1
+            fi
+            return 0
+        fi
+        echo "incomplete snapshot directory exists; refusing to continue: ${BACKUP_DIR}"
+        return 1
+    fi
+    local tmp="${BACKUP_DIR}.new.$$"
+    rm -rf -- "${tmp}"
+    mkdir -p "${tmp}/files" || return 1
+    : > "${tmp}/manifest"
+    local p
     for p in "${managed[@]}"; do
         if [ -e "${p}" ] || [ -L "${p}" ]; then
             mkdir -p "${tmp}/files$(dirname "${p}")" || { rm -rf -- "${tmp}"; return 1; }
@@ -464,7 +492,8 @@ LAUNCHER
     [ "${count}" -gt 0 ] || { echo "no target ini installed"; return 1; }
     echo "validating installed targets"
     runuser -u "${KIOSK_USER}" -- env SDMUDESK_TARGETS="${TARGETS_DIR}" SDMUDESK_LOG=/tmp/sdmudesk-install-check.log \
-        "${APP_DIR}/sdmudesk" --check-targets || return 1
+        "${APP_DIR}/sdmudesk" --check-targets || { rm -f /tmp/sdmudesk-install-check.log; return 1; }
+    rm -f /tmp/sdmudesk-install-check.log
     return 0
 }
 
@@ -507,7 +536,6 @@ if [ -z "$DISPLAY" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ] && command -v sta
         echo "修复后 / fix then: rm -f $_failfile && startx"
     else
         rm -f /tmp/.X0-lock 2>/dev/null
-        rm -f /tmp/sdmudesk-exit 2>/dev/null
         [ -f "$HOME/.Xauthority" ] && chmod 600 "$HOME/.Xauthority" 2>/dev/null
         startx
         _rc=$?

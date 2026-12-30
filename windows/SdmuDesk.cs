@@ -306,7 +306,7 @@ namespace SdmuDesk
                 int rc = p.ExitCode;
 
                 Show();
-                WindowState = FormWindowState.Maximized;
+                ApplyWindowMode();
                 Activate();
                 lblStatus.Text = "已断开：" + t.Name + "  （再次点击即可重连）";
                 Log("disconnected " + t.Host + " rc=" + rc);
@@ -314,7 +314,7 @@ namespace SdmuDesk
             catch (Exception ex)
             {
                 Show();
-                WindowState = FormWindowState.Maximized;
+                ApplyWindowMode();
                 Log("connect error: " + ex.Message);
                 MessageBox.Show(
                     "无法启动远程桌面\r\n" + ex.Message,
@@ -428,7 +428,8 @@ namespace SdmuDesk
                 {
                     MessageBox.Show("PVE 配置不完整(hostpool/token)：" + t.PveIni, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
-                }                string baseUrl = "https://" + cfg.Host + ":" + cfg.Port;
+                }
+                string baseUrl = "https://" + cfg.Host + ":" + cfg.Port;
                 string auth = "PVEAPIToken=" + cfg.User + "@" + cfg.Backend + "!" + cfg.TokenName + "=" + cfg.TokenValue;
                 ServicePointManager.ServerCertificateValidationCallback = delegate(object s, X509Certificate cert, X509Chain chain, SslPolicyErrors errs) { return true; };
 
@@ -481,34 +482,43 @@ namespace SdmuDesk
                 sb.AppendLine("[virt-viewer]");
                 sb.AppendLine("type=spice");
                 foreach (KeyValuePair<string, string> kv in vvKeys) sb.AppendLine(kv.Key + "=" + kv.Value);
-                string vv = Path.Combine(baseDir, "sdmudesk_" + t.Vmid + ".vv");
-                File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
-                if (cfg.OptIniDebug) MessageBox.Show("SPICE 连接参数 (" + vv + "):\r\n\r\n" + sb.ToString(), "调试信息", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                string rv = EnsureRemoteViewer();
-                if (rv == null)
+                string vv = Path.Combine(Path.GetTempPath(), "sdmudesk_" + t.Vmid + "_" + Guid.NewGuid().ToString("N") + ".vv");
+                try
                 {
-                    MessageBox.Show("未找到 remote-viewer.exe\r\n请安装 virt-viewer for Windows，或把 remote-viewer.exe 放到本目录",
-                        "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
+                    File.WriteAllText(vv, sb.ToString(), new UTF8Encoding(false));
+                    if (cfg.OptIniDebug) MessageBox.Show("SPICE 连接参数 (" + vv + "):\r\n\r\n" + sb.ToString(), "调试信息", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                    string rv = EnsureRemoteViewer();
+                    if (rv == null)
+                    {
+                        MessageBox.Show("未找到 remote-viewer.exe\r\n请安装 virt-viewer for Windows，或把 remote-viewer.exe 放到本目录",
+                            "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                    lblStatus.Text = "正在连接：" + t.Name + " (VM " + t.Vmid + ") ...";
+                    Log("spice connect " + t.Name + " vmid=" + t.Vmid + " node=" + nodeName);
+                    Hide();
+                    Application.DoEvents();
+                    string rvMode = cfg.OptViewerKiosk ? "--kiosk --kiosk-quit on-disconnect" : "--full-screen";   // viewer_kiosk=True 无菜单且断开自动退出; False 顶部菜单可断开
+                    using (Process p = Process.Start(new ProcessStartInfo(rv, rvMode + " \"" + vv + "\"")))
+                    {
+                        p.WaitForExit();
+                        Log("spice disconnected vmid=" + t.Vmid + " rc=" + p.ExitCode);
+                    }
+                    Show();
+                    ApplyWindowMode();
+                    Activate();
+                    lblStatus.Text = "已断开：" + t.Name + "  （再次点击即可重连）";
                 }
-                lblStatus.Text = "正在连接：" + t.Name + " (VM " + t.Vmid + ") ...";
-                Log("spice connect " + t.Name + " vmid=" + t.Vmid + " node=" + nodeName);
-                Hide();
-                Application.DoEvents();
-                string rvMode = cfg.OptViewerKiosk ? "--kiosk" : "--full-screen";   // viewer_kiosk=True 无菜单; False 顶部菜单可断开
-                Process p = Process.Start(new ProcessStartInfo(rv, rvMode + " \"" + vv + "\""));
-                p.WaitForExit();
-                Show();
-                WindowState = FormWindowState.Maximized;
-                Activate();
-                lblStatus.Text = "已断开：" + t.Name + "  （再次点击即可重连）";
-                Log("spice disconnected vmid=" + t.Vmid + " rc=" + p.ExitCode);
+                finally
+                {
+                    try { if (File.Exists(vv)) File.Delete(vv); } catch { }
+                }
             }
             catch (Exception ex)
             {
                 Show();
-                WindowState = FormWindowState.Maximized;
+                ApplyWindowMode();
                 Log("spice error: " + ex.Message);
                 MessageBox.Show("SPICE 连接失败\r\n" + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -516,13 +526,30 @@ namespace SdmuDesk
 
         string RewriteProxy(string proxyVal, PveCfg cfg)
         {
-            string v = proxyVal;
-            bool http = v.StartsWith("http://");
+            string v = (proxyVal ?? "").Trim();
+            bool http = v.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
             if (http) v = v.Substring(7);
-            string key = v.ToLower();
+            string bare = v.TrimEnd('/');
+            string key = bare.ToLower();
             string mapped;
-            if (cfg.Redirect.TryGetValue(key, out mapped)) v = mapped;
-            return (http ? "http://" : "") + v;
+            if (cfg.Redirect.TryGetValue(key, out mapped))
+            {
+                return (http ? "http://" : "") + mapped;
+            }
+            int colon = bare.IndexOf(':');
+            string host = colon >= 0 ? bare.Substring(0, colon) : bare;
+            int port = 3128;
+            if (colon >= 0)
+            {
+                int p;
+                if (int.TryParse(bare.Substring(colon + 1), out p) && p > 0) port = p;
+            }
+            IPAddress ip;
+            if (!IPAddress.TryParse(host, out ip) && !string.IsNullOrEmpty(cfg.Host))
+            {
+                return "http://" + cfg.Host + ":" + port;
+            }
+            return proxyVal;
         }
 
         string FindRemoteViewer()

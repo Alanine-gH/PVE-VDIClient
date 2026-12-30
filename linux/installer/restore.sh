@@ -59,6 +59,7 @@ fi
 say "[1/6] 停止 SdmuDesk 进程 / stopping processes"
 pkill -x sdmudesk 2>/dev/null || true
 pkill -x remote-viewer 2>/dev/null || true
+pkill -x idesk 2>/dev/null || true
 sleep 0.3
 
 # ---------- file restoration (self path deferred until everything succeeded) ----------
@@ -179,7 +180,16 @@ fi
 if command -v locale-gen >/dev/null 2>&1; then
     locale-gen >/dev/null 2>&1 || true
 fi
-rm -rf /tmp/sdmudesk_* /tmp/sdmudesk-* /tmp/sdmudesk*.vv /tmp/sdmudesk*.log 2>/dev/null || true
+# Clean runtime scratch files without touching an active /tmp/sdmudesk-setup.* payload directory.
+rm -f /tmp/sdmudesk-exit /tmp/sdmudesk_*.vv /tmp/sdmudesk-*.log /tmp/sdmudesk-*.lock \
+    /tmp/sdmudesk-aptcheck.* /tmp/sdmudesk-symlinks.* /tmp/sdmudesk-current.* \
+    /tmp/sdmudesk-before.* /tmp/sdmudesk-new.* /tmp/sdmudesk-changed.* 2>/dev/null || true
+if [ -f "$BK/meta" ]; then
+    _khome="$(awk -F= '$1=="KIOSK_HOME"{print $2; exit}' "$BK/meta" 2>/dev/null || true)"
+    if [ -n "${_khome:-}" ] && [ -d "$_khome" ]; then
+        rm -f -- "$_khome/.sdmudesk-fail" 2>/dev/null || true
+    fi
+fi
 rm -rf "$BK/systemd-tmp" 2>/dev/null || true
 
 if [ "$FAILURES" -ne 0 ]; then
@@ -200,6 +210,8 @@ elif [ "$SELF_STATUS" = "ABSENT" ] || [ -z "$SELF_STATUS" ]; then
 fi
 rm -rf "$BK"
 rm -f /var/log/sdmudesk-install.log /var/log/sdmudesk-restore.log 2>/dev/null || true
+# Do not recreate the log after removing it: report the final success only on stdout.
+LOG="/dev/null"
 say "[OK] 已恢复到安装 SdmuDesk 之前的状态 / restored to pre-install state"
 say "     请重启使 systemd/自启状态生效 / reboot to apply: sudo reboot"
 exit 0

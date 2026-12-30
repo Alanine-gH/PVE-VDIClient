@@ -5,7 +5,7 @@
  *   - scans the targets directory (*.ini files; file name = card label, full config)
  *   - one card per VM; click asks PVE for a SPICE ticket and opens remote-viewer
  *   - remote-viewer exit returns to the selection page; F5 reloads targets
- *   - bottom-right: shutdown thin client / exit (exit returns to the text console)
+ *   - bottom-right: shutdown thin client / exit (returns to the startx desktop)
  *
  * Build (Debian 12/13):
  *   gcc -O2 -Wall -Wextra -o sdmudesk sdmudesk.c \
@@ -22,11 +22,13 @@
 #include <json-glib/json-glib.h>
 #include <pango/pangocairo.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -88,6 +90,7 @@ typedef struct {
     char *active_vv;
     int win_w;
     int win_h;
+    int lock_fd;
 } App;
 
 static void render_targets(App *app);
@@ -125,6 +128,37 @@ static void log_msg(const char *fmt, ...)
         fclose(fp);
     }
     g_free(msg);
+}
+
+static int acquire_instance_lock(void)
+{
+    const char *base = g_get_user_runtime_dir();
+    char *lock_path = NULL;
+    if (base && *base && g_file_test(base, G_FILE_TEST_IS_DIR)) {
+        lock_path = g_build_filename(base, "sdmudesk.lock", NULL);
+    } else {
+        lock_path = g_strdup_printf("/tmp/sdmudesk-%lu.lock", (unsigned long)getuid());
+    }
+    int fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        log_msg("lock open failed (%s): %s", lock_path, g_strerror(errno));
+        g_free(lock_path);
+        return -2;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EWOULDBLOCK || errno == EAGAIN) {
+            log_msg("already running (lock held: %s)", lock_path);
+            close(fd);
+            g_free(lock_path);
+            return -1;
+        }
+        log_msg("flock failed (%s): %s", lock_path, g_strerror(errno));
+        close(fd);
+        g_free(lock_path);
+        return -2;
+    }
+    g_free(lock_path);
+    return fd;
 }
 
 static gboolean parse_bool(const char *value, gboolean fallback)
@@ -212,6 +246,7 @@ static gboolean load_target_config(const char *path, TargetConfig *cfg, GError *
     cfg->fullscreen = TRUE;
 
     if (!g_file_get_contents(path, &raw, &raw_len, &local)) {
+        config_clear(cfg);
         g_propagate_error(error, local);
         return FALSE;
     }
@@ -589,11 +624,15 @@ static gboolean find_vm_node(const TargetConfig *cfg, char **node_out, GError **
                     continue;
                 }
                 JsonObject *vo = json_node_get_object(v);
-                if (json_object_has_member(vo, "vmid") &&
-                    json_object_get_int_member(vo, "vmid") == cfg->auto_vmid) {
-                    *node_out = g_strdup(name);
-                    found = TRUE;
-                    break;
+                char *vmid_s = json_obj_to_string(vo, "vmid");
+                if (vmid_s) {
+                    int vmid_val = atoi(vmid_s);
+                    g_free(vmid_s);
+                    if (vmid_val == cfg->auto_vmid) {
+                        *node_out = g_strdup(name);
+                        found = TRUE;
+                        break;
+                    }
                 }
             }
         }
@@ -961,11 +1000,6 @@ static void do_exit(App *app)
 {
     (void)app;
     log_msg("exit requested");
-    FILE *fp = fopen("/tmp/sdmudesk-exit", "w");
-    if (fp) {
-        fputs("exit requested by user\n", fp);
-        fclose(fp);
-    }
     gtk_main_quit();
 }
 
@@ -976,7 +1010,7 @@ static void on_exit_clicked(GtkButton *button, gpointer data)
     if (app->busy) {
         return;
     }
-    if (!ask_confirm(app, "退出", "退出选择页？\n退出后停在文本终端；重新启动或执行 startx 可再次进入。")) {
+    if (!ask_confirm(app, "退出", "退出选择页？\n退出后回到 startx 桌面；再次双击桌面 SdmuDesk 图标即可进入。")) {
         return;
     }
     do_exit(app);
@@ -1036,7 +1070,7 @@ static gboolean on_delete_event(GtkWidget *widget, GdkEvent *event, gpointer dat
     if (app->busy) {
         return TRUE;
     }
-    if (!ask_confirm(app, "退出", "退出选择页？\n退出后停在文本终端；重新启动或执行 startx 可再次进入。")) {
+    if (!ask_confirm(app, "退出", "退出选择页？\n退出后回到 startx 桌面；再次双击桌面 SdmuDesk 图标即可进入。")) {
         return TRUE;
     }
     do_exit(app);
@@ -1171,7 +1205,16 @@ static void on_card_clicked(GtkButton *button, gpointer data)
     }
     log_msg("spice ticket ok %s node=%s vmid=%d", target->name, node, target->cfg.auto_vmid);
     g_free(node);
+    if (target->cfg.inidebug) {
+        gchar *vv_text = NULL;
+        if (g_file_get_contents(path, &vv_text, NULL, NULL)) {
+            show_message(app, GTK_MESSAGE_INFO, "调试信息",
+                         "SPICE 连接参数 (%s):\n\n%s", path, vv_text);
+            g_free(vv_text);
+        }
+    }
     launch_viewer(app, target, path);
+    g_free(path);
 }
 
 /* ---------- building the page ---------- */
@@ -1295,8 +1338,12 @@ static void build_window(App *app)
     if (!monitor) {
         monitor = gdk_display_get_monitor(display, 0);
     }
-    GdkRectangle geo = { 0, 0, 0, 0 };
-    gdk_monitor_get_geometry(monitor, &geo);
+    GdkRectangle geo = { 0, 0, 1024, 768 };
+    if (monitor) {
+        gdk_monitor_get_geometry(monitor, &geo);
+    }
+    if (geo.width <= 0) geo.width = 1024;
+    if (geo.height <= 0) geo.height = 768;
     int sw = geo.width;
     int sh = geo.height;
     app->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -1392,12 +1439,17 @@ static void app_clear(App *app)
         unlink(app->active_vv);
         g_free(app->active_vv);
     }
+    if (app->lock_fd >= 0) {
+        close(app->lock_fd);
+        app->lock_fd = -1;
+    }
 }
 
 int main(int argc, char **argv)
 {
     App app;
     memset(&app, 0, sizeof(app));
+    app.lock_fd = -1;
     app.target_dir = resolve_target_dir();
     app.targets = g_ptr_array_new_with_free_func(target_free);
     app.errors = g_ptr_array_new_with_free_func(g_free);
@@ -1460,6 +1512,12 @@ int main(int argc, char **argv)
         app_clear(&app);
         return 1;
     }
+    int lock_fd = acquire_instance_lock();
+    if (lock_fd == -1) {
+        app_clear(&app);
+        return 0;
+    }
+    app.lock_fd = lock_fd;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     build_window(&app);
     render_targets(&app);

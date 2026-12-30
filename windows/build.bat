@@ -1,7 +1,8 @@
 @echo off
+chcp 65001 >nul
 rem SdmuDesk build - .NET Framework 4.x csc (required: TLS 1.2 for PVE API on Windows 7; .NET 3.5 cannot do TLS 1.2)
-rem 产出两个架构: SdmuDesk-x86.exe (32位, 32/64 位系统都能跑) 和 SdmuDesk-x64.exe (仅 64 位)
-rem 用法: 双击 build.bat
+rem Builds SdmuDesk-x86.exe (32/64-bit Windows) and SdmuDesk-x64.exe (64-bit Windows).
+rem Usage: double-click build.bat
 setlocal
 cd /d "%~dp0"
 

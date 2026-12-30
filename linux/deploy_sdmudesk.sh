@@ -3,7 +3,7 @@
 # deploy_sdmudesk.sh — SdmuDesk Linux 原生选择页一键部署 (Debian 12/13)
 #
 # 从零装成瘦客户机:
-#   getty@tty1 自登录 -> startx -> openbox -> SdmuDesk 全屏选择页
+#   getty@tty1 自登录 -> startx -> openbox + idesk 桌面 -> 双击 SdmuDesk 图标进入选择页
 #   targets/*.ini 里每个 ini 是一台虚拟机; 文件名 = 卡片显示名
 #   点击卡片 -> PVE API 取 SPICE 票据 -> remote-viewer 全屏 -> 断开回到选择页
 #
@@ -38,6 +38,7 @@ if [ ! -t 0 ]; then
     die "本脚本必须交互运行(需要回答用户名提问)" "Must be run interactively in a terminal"
 fi
 [ -f "${LINUX_DIR}/sdmudesk.c" ] || die "缺少 ${LINUX_DIR}/sdmudesk.c" "Missing ${LINUX_DIR}/sdmudesk.c; run this script from the repository"
+[ -f "${LINUX_DIR}/installer/sdmudesk.png" ] || die "缺少 ${LINUX_DIR}/installer/sdmudesk.png" "Missing ${LINUX_DIR}/installer/sdmudesk.png"
 
 # ---------- 1. 选择运行选择页的普通用户 / pick the kiosk user ----------
 DEFAULT_USER="${SUDO_USER:-}"
@@ -190,7 +191,7 @@ fi
 ok "关机权限已配置 / poweroff sudoers configured" "/etc/sudoers.d/sdmudesk-poweroff"
 
 # ---------- 8. 开机自启 / boot autostart ----------
-say "配置开机自启 (getty 自登录 -> startx -> 选择页)..." "Configuring boot autostart (getty -> startx -> selector)..."
+say "配置开机自启 (getty 自登录 -> startx -> openbox + idesk 桌面)..." "Configuring boot autostart (getty -> startx -> desktop)..."
 systemctl disable lightdm gdm3 sddm 2>/dev/null || true
 systemctl set-default multi-user.target 2>/dev/null || true
 rm -f /etc/lightdm/lightdm.conf.d/50-autologin.conf 2>/dev/null || true
@@ -229,7 +230,6 @@ if [ -z "$DISPLAY" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ] && command -v sta
         echo "修复后 / fix then: rm -f $_failfile && startx"
     else
         rm -f /tmp/.X0-lock 2>/dev/null
-        rm -f /tmp/sdmudesk-exit 2>/dev/null
         [ -f "$HOME/.Xauthority" ] && chmod 600 "$HOME/.Xauthority" 2>/dev/null
         startx
         _rc=$?
@@ -274,7 +274,7 @@ XINITRC
 
 for f in "${KIOSK_HOME}/.bash_profile" "${KIOSK_HOME}/.xinitrc"; do
     sed -i 's/\r$//' "${f}" 2>/dev/null || true
-    chown "${KIOSK_USER}:${KIOSK_USER}" "${f}"
+    chown "${KIOSK_UID}:${KIOSK_GID}" "${f}"
 done
 chmod 644 "${KIOSK_HOME}/.bash_profile"
 chmod 755 "${KIOSK_HOME}/.xinitrc"
@@ -418,11 +418,12 @@ echo "============================================================"
 echo " SdmuDesk Linux 部署完成 / DEPLOY DONE"
 echo "------------------------------------------------------------"
 echo " 重启生效 / reboot:      sudo reboot"
+echo " 桌面图标 / desktop:     ${DESKTOP_FILE}  （双击进入选择页）"
 echo " 目标配置 / targets:     ${TARGETS_DIR}/*.ini"
 echo " 添加虚拟机 / add VM:    复制一个 ini, 改文件名和 auto_vmid, 在选择页按 F5"
 echo " 连接 / connect:         点击卡片 / click a card"
 echo " 断开 / disconnect:      鼠标移到屏幕顶部 -> Disconnect / toolbar"
-echo " 退出到终端 / exit:      右下角[退出] / Exit button"
+echo " 返回桌面 / exit:        右下角[退出] 返回 startx 桌面，可再次双击图标"
 echo " 日志 / logs:            ~/sdmudesk.log  ~/sdmudesk-xinit.log"
 echo " 手动启动 / start:       startx   (在 tty1 文本终端)"
 echo "============================================================"

@@ -6,7 +6,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
 BIN="${1:-${ROOT}/linux/build/sdmudesk}"
-VERSION="${2:-1.2.0}"
+VERSION="${2:-1.2.1}"
 OUT="${ROOT}/linux/SdmuDesk-Linux-Setup.run"
 
 [ -f "${BIN}" ] || { echo "binary not found: ${BIN}" >&2; exit 1; }

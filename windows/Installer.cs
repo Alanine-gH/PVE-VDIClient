@@ -98,6 +98,7 @@ namespace SdmuInstaller
         ProgressBar bar;
         Button btn;
         string diagSummary = "";
+        bool installSucceeded = false;
         static readonly string TargetDir = ResolveTargetDir();
 
         static string ResolveTargetDir()
@@ -133,7 +134,15 @@ namespace SdmuInstaller
             btn.Dock = DockStyle.Bottom;
             btn.Height = 36;
             btn.Enabled = false;
-            btn.Click += delegate { Close(); };
+            btn.Click += delegate
+            {
+                if (installSucceeded)
+                {
+                    try { Process.Start(Path.Combine(TargetDir, "SdmuDesk.exe")); }
+                    catch (Exception ex2) { MessageBox.Show(ex2.Message); }
+                }
+                Close();
+            };
             Controls.Add(btn);
             Controls.Add(bar);
             Controls.Add(lbl);
@@ -163,14 +172,9 @@ namespace SdmuInstaller
                     btn.Enabled = true;
                     if (err == null)
                     {
+                        installSucceeded = true;
                         lbl.Text = "安装完成！已设置开机自启。\r\n" + diagSummary + "\r\n" + TargetDir;
                         btn.Text = "运行 SdmuDesk";
-                        btn.Click += delegate
-                        {
-                            try { Process.Start(Path.Combine(TargetDir, "SdmuDesk.exe")); }
-                            catch (Exception ex2) { MessageBox.Show(ex2.Message); }
-                            Close();
-                        };
                     }
                     else
                     {
@@ -303,7 +307,16 @@ namespace SdmuInstaller
                 if (e.Name.EndsWith("/")) continue;
                 string path = Path.Combine(TargetDir, e.Name.Replace('/', '\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllBytes(path, zr.Read(e));
+                bool isTargetIni = e.Name.StartsWith("targets/", StringComparison.OrdinalIgnoreCase)
+                    && e.Name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase);
+                if (isTargetIni && File.Exists(path))
+                {
+                    Log("kept existing target: " + e.Name);
+                }
+                else
+                {
+                    File.WriteAllBytes(path, zr.Read(e));
+                }
                 if (i % 20 == 0 || i == total) UpdateUi(i * 100 / total, i, total);
             }
             try
