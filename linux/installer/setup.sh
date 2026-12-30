@@ -291,6 +291,40 @@ step_system() {
     return 0
 }
 
+build_apt_hold_list() {
+    local before_file="$1" out_file="$2"
+    local src_map
+    src_map="$(mktemp /tmp/sdmudesk-srcmap.XXXXXX)"
+    dpkg-query -W -f='${Package}\t${Version}\t${Status}\t${source:Package}\t${source:Version}\n' 2>/dev/null \
+        | awk -F'\t' '$3=="install ok installed" {print $1"\t"$2"\t"$4"\t"$5}' > "${src_map}" || true
+    # Pin pre-existing binary packages to their exact pre-install versions (1001)
+    # so dependency resolution cannot silently upgrade base packages, and pin their
+    # source packages (src:<name>, priority 995 > -t <codename>'s 990) so newly
+    # installed sibling packages (e.g. dbus-x11 alongside security-updated
+    # dbus-daemon) automatically select the matching version.
+    if ! awk -F'\t' '
+        NR==FNR {
+            if ($1 != "" && $3 != "" && $4 != "") {
+                src_pkg[$1 SUBSEP $2] = $3
+                src_ver[$1 SUBSEP $2] = $4
+            }
+            next
+        }
+        $3=="install ok installed" {
+            printf "Package: %s\nPin: version %s\nPin-Priority: 1001\n\n", $1, $2
+            k = $1 SUBSEP $2
+            if ((k in src_pkg) && !seen_src[src_pkg[k]]++) {
+                printf "Package: src:%s\nPin: version %s\nPin-Priority: 995\n\n", src_pkg[k], src_ver[k]
+            }
+        }
+    ' "${src_map}" "${before_file}" > "${out_file}"; then
+        rm -f "${src_map}"
+        return 1
+    fi
+    rm -f "${src_map}"
+    return 0
+}
+
 step_snapshot() {
     echo "creating pre-install snapshot at ${BACKUP_DIR}"
     local desktop_dir desktop_file
@@ -343,9 +377,14 @@ step_snapshot() {
                     fi
                 fi
             done
-            # Refresh the recovery helper without touching the original snapshot.
+            # Refresh the recovery helper and regenerate apt-hold.list from the
+            # original packages.before (picking up newer pin rules such as src: pins)
+            # without touching the original snapshot baseline.
             install -m 755 "${PAYLOAD}/sdmudesk-restore" "${RESTORE_BIN}" || return 1
-            if [ ! -f "${APT_HOLD_FILE}" ] && [ -f "${BACKUP_DIR}/apt-hold.list" ]; then
+            if [ -f "${BACKUP_DIR}/packages.before" ]; then
+                build_apt_hold_list "${BACKUP_DIR}/packages.before" "${BACKUP_DIR}/apt-hold.list" || return 1
+                install -m 644 "${BACKUP_DIR}/apt-hold.list" "${APT_HOLD_FILE}" || return 1
+            elif [ ! -f "${APT_HOLD_FILE}" ] && [ -f "${BACKUP_DIR}/apt-hold.list" ]; then
                 install -m 644 "${BACKUP_DIR}/apt-hold.list" "${APT_HOLD_FILE}" || return 1
             fi
             return 0
@@ -372,10 +411,10 @@ step_snapshot() {
     # Package state before any apt-get install of this installer.
     dpkg-query -W -f='${Package}\t${Version}\t${Status}\n' 2>/dev/null \
         | awk -F'\t' '$3=="install ok installed"' | sort > "${tmp}/packages.before" || { rm -rf -- "${tmp}"; return 1; }
-    # Pin pre-existing packages to their current versions so dependency resolution
-    # cannot silently upgrade base packages whose old versions are no longer in the mirror.
-    awk -F'\t' '$3=="install ok installed" {printf "Package: %s\nPin: version %s\nPin-Priority: 1001\n\n", $1, $2}' \
-        "${tmp}/packages.before" > "${tmp}/apt-hold.list" || { rm -rf -- "${tmp}"; return 1; }
+    # Pin pre-existing packages (and their source packages) to their current versions
+    # so dependency resolution cannot silently upgrade base packages while still
+    # matching sibling packages (e.g. dbus-x11) to security-updated base packages.
+    build_apt_hold_list "${tmp}/packages.before" "${tmp}/apt-hold.list" || { rm -rf -- "${tmp}"; return 1; }
     apt-mark showmanual 2>/dev/null | sort -u > "${tmp}/manual.before" || true
     # Record systemd symlinks (default target, display managers and getty@tty1).
     find /etc/systemd/system -xdev -type l -printf '%p\t%l\n' 2>/dev/null | sort > "${tmp}/systemd-links.before" || true
@@ -399,7 +438,8 @@ step_apt() {
     # Install runtime libraries (not -dev packages, whose toolchain dependencies
     # force base-package upgrades and break exact rollback). Prefer the release
     # codename suite so packages from the security pocket do not pull newer
-    # dependencies than the pinned pre-install versions.
+    # dependencies than the pinned pre-install versions; sibling packages of
+    # security-updated base packages (e.g. dbus-x11) are matched via src: pins.
     local codename=""
     [ -r /etc/os-release ] && codename="$(. /etc/os-release 2>/dev/null; printf '%s' "${VERSION_CODENAME:-}")"
     local -a apt_target=()
@@ -410,10 +450,27 @@ step_apt() {
     else
         runtime_libs=(libcurl4 libjson-glib-1.0-0)
     fi
-    apt-get install -y -qq --no-upgrade "${apt_target[@]}" \
-        virt-viewer xserver-xorg xinit x11-xserver-utils xauth openbox xterm dbus-x11 \
-        fonts-wqy-zenhei fonts-wqy-microhei locales sudo udev idesk \
-        "${runtime_libs[@]}" || return 1
+    local -a core_pkgs=(
+        virt-viewer xserver-xorg xinit x11-xserver-utils xauth openbox xterm
+        fonts-wqy-zenhei fonts-wqy-microhei locales sudo udev idesk
+        "${runtime_libs[@]}"
+    )
+    if ! apt-get install -y -qq --no-upgrade "${apt_target[@]}" "${core_pkgs[@]}" dbus-x11; then
+        if [ "${#apt_target[@]}" -gt 0 ]; then
+            echo "WARN: apt-get with -t ${codename} failed; retrying without target suite pin (pre-existing packages remain pinned)"
+            if apt-get install -y -qq --no-upgrade "${core_pkgs[@]}" dbus-x11; then
+                :
+            else
+                echo "WARN: dbus-x11 conflict persists (likely superseded dbus-daemon); retrying without optional dbus-x11"
+                if ! apt-get install -y -qq --no-upgrade "${apt_target[@]}" "${core_pkgs[@]}"; then
+                    apt-get install -y -qq --no-upgrade "${core_pkgs[@]}" || return 1
+                fi
+            fi
+        else
+            echo "WARN: dbus-x11 conflict persists (likely superseded dbus-daemon); retrying without optional dbus-x11"
+            apt-get install -y -qq --no-upgrade "${core_pkgs[@]}" || return 1
+        fi
+    fi
     local cur_pkgs
     cur_pkgs="$(mktemp /tmp/sdmudesk-aptcheck.XXXXXX)"
     dpkg-query -W -f='${Package}\t${Version}\t${Status}\n' 2>/dev/null \
