@@ -16,9 +16,9 @@
 
 安装后入口：`C:\SdmuDesk\SdmuDesk.exe`（重启后自动进入）。
 
-**官方下载（全平台合集 v1.0.1，请使用最新版）**：
-- GitHub：https://github.com/Alanine-gH/PVE-VDIClient/releases/tag/v1.0.1 （直接下载 `SdmuDesk-Setup.exe`）
-- Gitee：https://gitee.com/AlanineKong/pve-vdiclient/releases/tag/v1.0.1 （单附件限制 100 MB，Windows 包拆为 `SdmuDesk-Setup.exe.part1/.part2/.part3`，与 `join_windows_setup.cmd` 同目录双击合并后校验 SHA256）
+**官方下载（最新合集 v1.0.1，Windows 组件 v1.1.0 无变更）**：
+- GitHub 直链：https://github.com/Alanine-gH/PVE-VDIClient/releases/download/v1.0.0/SdmuDesk-Setup.exe （最新版发布页：https://github.com/Alanine-gH/PVE-VDIClient/releases/tag/v1.0.1 ）
+- Gitee：https://gitee.com/AlanineKong/pve-vdiclient/releases/tag/v1.0.0 （单附件限制 100 MB，Windows 包拆为 `SdmuDesk-Setup.exe.part1/.part2/.part3`，与 `join_windows_setup.cmd` 同目录双击合并后校验 SHA256）
 - SHA256：`718b1f8d90d5f00e98beae63c0791bdd0d6b540e720ef41a14363ca9fe62f81c`
 - 云端合集最新版本为 `v1.0.1`（合集内 Windows 组件保持 v1.1.0、Linux 组件升级为 v1.2.2 修复 `dbus-x11` 依赖冲突）。
 - v1.1.0 修复：`.vv` 票据改写 `%TEMP%` 并在退出后清理；`viewer_kiosk=True` 补全 `--kiosk-quit on-disconnect`；SPICE 代理改写去尾 `/` 并支持非 IP 回退；重装不覆盖用户 `targets\*.ini`；修复安装完成按钮重复触发及 `build.bat`/`install.bat` 中文注释与复制路径问题。

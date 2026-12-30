@@ -36,8 +36,8 @@
 | Windows（Win7 SP1–Win11） | `v1.1.0` | `SdmuDesk-Setup.exe` | 215,047,168 字节 | `718b1f8d90d5f00e98beae63c0791bdd0d6b540e720ef41a14363ca9fe62f81c` |
 
 发布页：
-- GitHub：https://github.com/Alanine-gH/PVE-VDIClient/releases/tag/v1.0.1
-- Gitee：https://gitee.com/AlanineKong/pve-vdiclient/releases/tag/v1.0.1
+- GitHub 最新版（`v1.0.1`）：https://github.com/Alanine-gH/PVE-VDIClient/releases/tag/v1.0.1
+- Gitee 发布页（Windows 分卷及历史附件）：https://gitee.com/AlanineKong/pve-vdiclient/releases （Git 标签 `v1.0.1` 已同步，可直接用下方 `git clone` 命令拉取）
 
 ### Linux 全新安装（Gitee 镜像，国内推荐）
 
@@ -66,11 +66,11 @@ git checkout v1.0.1
 sudo ./linux/SdmuDesk-Linux-Setup.run
 ```
 
-> 若是从 GitHub 克隆的旧仓库，将第一行改为 `cd ~/PVE-VDIClient`。如需完全回滚到安装前状态，执行 `sudo sdmudesk-restore`。
+> 若当前已是 `root` 终端（系统未装 `sudo` 时），去掉命令前的 `sudo ` 直接执行即可；若旧仓库是从 GitHub 克隆的，将原地升级第一行改为 `cd ~/PVE-VDIClient`。如需完全回滚到安装前状态，执行 `sudo sdmudesk-restore`。
 
 ### Windows 安装
 
-下载 `SdmuDesk-Setup.exe`（Gitee 若有单文件体积限制请下载同页 `part1/part2/part3` 与 `join_windows_setup.cmd` 合并），核对 SHA256 后双击运行，详见 [windows/README.md](./windows/README.md)。
+Windows 组件 `v1.1.0` 无变更，直接下载 [`SdmuDesk-Setup.exe`](https://github.com/Alanine-gH/PVE-VDIClient/releases/download/v1.0.0/SdmuDesk-Setup.exe)（Gitee 因单文件 100 MB 限制请从 Gitee 发布页下载 `part1/part2/part3` 与 `join_windows_setup.cmd` 合并），核对 SHA256 后双击运行，详见 [windows/README.md](./windows/README.md)。
 
 ### Linux v1.2.2 变更（随 `v1.0.1` 发布）
 
